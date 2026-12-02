@@ -1363,7 +1363,7 @@ describe('PiRpcRuntime no-progress watchdog', () => {
     await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   })
 
-  const startBusySession = async (): Promise<void> => {
+  const startBusySession = async (emitAgentStart = true): Promise<void> => {
     const starting = runtime.startSession({ cwd })
     await until(() => endpoint !== '')
     extension = new FakeDesktopExtension(endpoint, token, SESSION_ID)
@@ -1373,7 +1373,7 @@ describe('PiRpcRuntime no-progress watchdog', () => {
     runtime.subscribe(SESSION_ID, (event) => events.push(event))
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     await runtime.prompt(SESSION_ID, 'Start the fixture run')
-    piEmits({ type: 'agent_start' })
+    if (emitAgentStart) piEmits({ type: 'agent_start' })
     expect(runtime.listRunning()).toEqual([SESSION_ID])
   }
   const converge = async (): Promise<void> => {
@@ -1384,6 +1384,20 @@ describe('PiRpcRuntime no-progress watchdog', () => {
   it('converges a busy session that stops making progress', async () => {
     await startBusySession()
     vi.advanceTimersByTime(NO_PROGRESS_LIMIT_MS)
+    await converge()
+    expect(failures()).toHaveLength(1)
+    expect(String((failures()[0] as { message?: unknown }).message)).toContain(
+      'stopped making progress'
+    )
+    expect(runtime.listRunning()).toEqual([])
+    expect(await runtime.getAgentState(SESSION_ID)).toBeNull()
+  }, 15_000)
+
+  it('converges a run that goes silent before the first agent_start event', async () => {
+    await startBusySession(false)
+    vi.advanceTimersByTime(NO_PROGRESS_LIMIT_MS - 1)
+    expect(runtime.listRunning()).toEqual([SESSION_ID])
+    vi.advanceTimersByTime(1)
     await converge()
     expect(failures()).toHaveLength(1)
     expect(String((failures()[0] as { message?: unknown }).message)).toContain(
