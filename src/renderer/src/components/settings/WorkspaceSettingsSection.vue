@@ -8,9 +8,11 @@ import {
 } from '@shared/workspace/smart-compaction'
 import Select from '@renderer/components/ui/Select.vue'
 import Switch from '@renderer/components/ui/Switch.vue'
+import Input from '@renderer/components/ui/Input.vue'
 import InspectorSection from '@renderer/components/ui/InspectorSection.vue'
 import PropertyRow from '@renderer/components/ui/PropertyRow.vue'
 import { SETTINGS_DRAFT_KEY } from '@renderer/components/settings/draft-key'
+import { DEFAULT_NO_PROGRESS_TIMEOUT_MS } from '@shared/workspace/no-progress-timeout'
 
 const draft = inject(SETTINGS_DRAFT_KEY)!
 
@@ -74,6 +76,17 @@ function onSmartMaxTokensChange(value: string): void {
     maxTokens: Number(value) as AppSettings['smartCompaction']['maxTokens']
   }
 }
+
+/** Whole minutes in the UI; the setting stores milliseconds. */
+const noProgressTimeoutMinutesStr = computed({
+  get: () => String(draft.value.noProgressTimeoutMs / 60_000),
+  set: (value: string) => {
+    const minutes = parseInt(value, 10)
+    draft.value.noProgressTimeoutMs = Number.isFinite(minutes)
+      ? Math.min(1440, Math.max(1, minutes)) * 60_000
+      : DEFAULT_NO_PROGRESS_TIMEOUT_MS
+  }
+})
 </script>
 
 <template>
@@ -136,6 +149,18 @@ function onSmartMaxTokensChange(value: string): void {
         layout="row"
         @update:model-value="onSmartMaxTokensChange"
       />
+      <PropertyRow :label="$t('settings.noProgressTimeout')">
+        <div class="flex items-center justify-end">
+          <Input
+            v-model="noProgressTimeoutMinutesStr"
+            type="number"
+            min="1"
+            max="1440"
+            data-testid="no-progress-timeout-input"
+            class="w-20"
+          />
+        </div>
+      </PropertyRow>
     </div>
   </InspectorSection>
 </template>
