@@ -115,6 +115,10 @@ import {
   DEFAULT_SMART_COMPACTION,
   normalizeSmartCompaction
 } from '@shared/workspace/smart-compaction'
+import {
+  DEFAULT_NO_PROGRESS_TIMEOUT_MS,
+  normalizeNoProgressTimeoutMs
+} from '@shared/workspace/no-progress-timeout'
 import { smartCompactionGate } from './agent/smart-compaction-gate'
 
 const DEFAULT_SETTINGS: AppSettings = {
@@ -135,6 +139,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   petSound: false,
   chatContentMaxWidth: 760,
   smartCompaction: { ...DEFAULT_SMART_COMPACTION },
+  noProgressTimeoutMs: DEFAULT_NO_PROGRESS_TIMEOUT_MS,
   mockMode: false,
   manualCliPath: null,
   manualConfigDir: null,
