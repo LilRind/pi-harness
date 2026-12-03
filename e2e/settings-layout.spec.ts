@@ -150,4 +150,9 @@ test('persists the no-progress timeout from Workspace settings', async ({ page }
       page.evaluate(() => window.piSwitch.settings.get().then((s) => s.noProgressTimeoutMs))
     )
     .toBe(2_700_000)
+
+  await page.reload()
+  await expect(page.getByTestId('startup-animation')).toBeHidden({ timeout: 12_000 })
+  await page.getByTestId('settings-section-workspace').click()
+  await expect(page.getByTestId('no-progress-timeout-input')).toHaveValue('45')
 })

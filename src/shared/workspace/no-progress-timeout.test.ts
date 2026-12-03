@@ -11,7 +11,7 @@ describe('normalizeNoProgressTimeoutMs', () => {
     expect(DEFAULT_NO_PROGRESS_TIMEOUT_MS).toBe(1_800_000)
     expect(normalizeNoProgressTimeoutMs(undefined)).toBe(DEFAULT_NO_PROGRESS_TIMEOUT_MS)
     expect(normalizeNoProgressTimeoutMs(null)).toBe(DEFAULT_NO_PROGRESS_TIMEOUT_MS)
-    expect(normalizeNoProgressTimeoutMs('1800000')).toBe(DEFAULT_NO_PROGRESS_TIMEOUT_MS)
+    expect(normalizeNoProgressTimeoutMs('60000')).toBe(DEFAULT_NO_PROGRESS_TIMEOUT_MS)
     expect(normalizeNoProgressTimeoutMs(90_000.5)).toBe(DEFAULT_NO_PROGRESS_TIMEOUT_MS)
     expect(normalizeNoProgressTimeoutMs(Number.NaN)).toBe(DEFAULT_NO_PROGRESS_TIMEOUT_MS)
     expect(normalizeNoProgressTimeoutMs(NO_PROGRESS_TIMEOUT_MIN_MS - 1)).toBe(
