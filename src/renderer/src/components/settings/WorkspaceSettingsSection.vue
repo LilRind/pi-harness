@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject } from 'vue'
+import { computed, inject, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { AppSettings } from '@shared/ipc/api-types'
 import {
@@ -12,7 +12,10 @@ import Input from '@renderer/components/ui/Input.vue'
 import InspectorSection from '@renderer/components/ui/InspectorSection.vue'
 import PropertyRow from '@renderer/components/ui/PropertyRow.vue'
 import { SETTINGS_DRAFT_KEY } from '@renderer/components/settings/draft-key'
-import { DEFAULT_NO_PROGRESS_TIMEOUT_MS } from '@shared/workspace/no-progress-timeout'
+import {
+  NO_PROGRESS_TIMEOUT_MAX_MS,
+  NO_PROGRESS_TIMEOUT_MIN_MS
+} from '@shared/workspace/no-progress-timeout'
 
 const draft = inject(SETTINGS_DRAFT_KEY)!
 
@@ -77,16 +80,27 @@ function onSmartMaxTokensChange(value: string): void {
   }
 }
 
+const NO_PROGRESS_TIMEOUT_MIN_MINUTES = NO_PROGRESS_TIMEOUT_MIN_MS / 60_000
+const NO_PROGRESS_TIMEOUT_MAX_MINUTES = NO_PROGRESS_TIMEOUT_MAX_MS / 60_000
+
 /** Whole minutes in the UI; the setting stores milliseconds. */
-const noProgressTimeoutMinutesStr = computed({
-  get: () => String(draft.value.noProgressTimeoutMs / 60_000),
-  set: (value: string) => {
-    const minutes = parseInt(value, 10)
-    draft.value.noProgressTimeoutMs = Number.isFinite(minutes)
-      ? Math.min(1440, Math.max(1, minutes)) * 60_000
-      : DEFAULT_NO_PROGRESS_TIMEOUT_MS
-  }
-})
+const noProgressTimeoutMinutes = ref(String(draft.value.noProgressTimeoutMs / 60_000))
+
+function onNoProgressTimeoutInput(text: string): void {
+  noProgressTimeoutMinutes.value = text
+  const minutes = parseInt(text, 10)
+  // An empty or non-numeric field keeps the stored value until blur restores it.
+  if (!Number.isFinite(minutes)) return
+  draft.value.noProgressTimeoutMs =
+    Math.min(
+      NO_PROGRESS_TIMEOUT_MAX_MINUTES,
+      Math.max(NO_PROGRESS_TIMEOUT_MIN_MINUTES, minutes)
+    ) * 60_000
+}
+
+function onNoProgressTimeoutBlur(): void {
+  noProgressTimeoutMinutes.value = String(draft.value.noProgressTimeoutMs / 60_000)
+}
 </script>
 
 <template>
@@ -152,12 +166,14 @@ const noProgressTimeoutMinutesStr = computed({
       <PropertyRow :label="$t('settings.noProgressTimeout')">
         <div class="flex items-center justify-end">
           <Input
-            v-model="noProgressTimeoutMinutesStr"
+            :model-value="noProgressTimeoutMinutes"
             type="number"
-            min="1"
-            max="1440"
+            :min="NO_PROGRESS_TIMEOUT_MIN_MINUTES"
+            :max="NO_PROGRESS_TIMEOUT_MAX_MINUTES"
             data-testid="no-progress-timeout-input"
             class="w-20"
+            @update:model-value="onNoProgressTimeoutInput"
+            @blur="onNoProgressTimeoutBlur"
           />
         </div>
       </PropertyRow>
