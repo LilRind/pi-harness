@@ -44,4 +44,16 @@ describe('WorkspaceSettingsSection', () => {
     expect(draft.value.noProgressTimeoutMs).toBe(86_400_000)
     wrapper.unmount()
   })
+
+  it('keeps the exact upper boundary and falls back on empty or non-number input', async () => {
+    const { wrapper, draft } = mountSection()
+    const input = wrapper.get('input[data-testid="no-progress-timeout-input"]')
+    await input.setValue('1440')
+    expect(draft.value.noProgressTimeoutMs).toBe(86_400_000)
+    await input.setValue('')
+    expect(draft.value.noProgressTimeoutMs).toBe(1_800_000)
+    await input.setValue('abc')
+    expect(draft.value.noProgressTimeoutMs).toBe(1_800_000)
+    wrapper.unmount()
+  })
 })
