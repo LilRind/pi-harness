@@ -600,7 +600,8 @@ export class PiRpcRuntime implements HarnessAdapter {
       return result
     } catch (error) {
       live.busy = wasBusy
-      if (!live.busy) this.clearNoProgress(live)
+      if (live.busy) this.armNoProgress(live)
+      else this.clearNoProgress(live)
       this.broadcastRunning()
       throw error
     }

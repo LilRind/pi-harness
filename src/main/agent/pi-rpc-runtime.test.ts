@@ -1479,4 +1479,30 @@ describe('PiRpcRuntime no-progress watchdog', () => {
     expect((await runtime.getAgentState(SESSION_ID))?.sessionId).toBe(SESSION_ID)
     expect(failures()).toHaveLength(1)
   }, 15_000)
+
+  it('re-arms the watchdog when a prompt fails after the run settled', async () => {
+    await startBusySession()
+    const prior = vi.mocked(PiRpcClient.prototype.request).getMockImplementation()
+    let rejectPrompt: ((error: Error) => void) | undefined
+    vi.mocked(PiRpcClient.prototype.request).mockImplementation(async (command) => {
+      if (command.type === 'prompt')
+        return new Promise((_resolve, reject) => {
+          rejectPrompt = reject
+        })
+      return prior!(command)
+    })
+    const second = runtime.prompt(SESSION_ID, 'Steer the busy run')
+    await until(() => rejectPrompt !== undefined)
+    piEmits({ type: 'agent_settled', aborted: false })
+    rejectPrompt!(new Error('prompt write failed'))
+    await expect(second).rejects.toThrow('prompt write failed')
+    expect(runtime.listRunning()).toEqual([SESSION_ID])
+    vi.advanceTimersByTime(NO_PROGRESS_LIMIT_MS)
+    await converge()
+    expect(failures()).toHaveLength(1)
+    expect(String((failures()[0] as { message?: unknown }).message)).toContain(
+      'stopped making progress'
+    )
+    expect(runtime.listRunning()).toEqual([])
+  }, 15_000)
 })
