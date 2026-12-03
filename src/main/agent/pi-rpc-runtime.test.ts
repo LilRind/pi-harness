@@ -1505,4 +1505,44 @@ describe('PiRpcRuntime no-progress watchdog', () => {
     )
     expect(runtime.listRunning()).toEqual([])
   }, 15_000)
+
+  it('applies a changed threshold to the next timer without a restart', async () => {
+    const paths = new Map<string, string>()
+    const sessions = {
+      cachePath: (id: string, file: string) => paths.set(id, file),
+      invalidate: () => {},
+      resolvePath: async (id: string) => paths.get(id) ?? null,
+      get: async () => ({ info: { cwd } })
+    } as unknown as SessionService
+    const runtimes = {
+      resolve: async (kind: string) => ({ valid: true, executablePath: `fixture-${kind}.exe` }),
+      environment: async () => ({}),
+      isChanging: () => false
+    } as unknown as RuntimeManager
+    let limitMs = NO_PROGRESS_LIMIT_MS
+    runtime = new PiRpcRuntime(sessions, runtimes, {
+      configDir: () => config,
+      extensionPath: 'fixture-extension.mjs',
+      noProgressTimeoutMs: () => limitMs
+    })
+    runtime.attachWindow(
+      () =>
+        ({
+          isDestroyed: () => false,
+          webContents: { isDestroyed: () => false, send: windowSend }
+        }) as unknown as BrowserWindow
+    )
+    await startBusySession()
+    limitMs = 60_000
+    piEmits({ type: 'message_update', assistantMessageEvent: { delta: 'still working' } })
+    vi.advanceTimersByTime(59_000)
+    expect(runtime.listRunning()).toEqual([SESSION_ID])
+    vi.advanceTimersByTime(1_000)
+    await converge()
+    expect(failures()).toHaveLength(1)
+    expect(String((failures()[0] as { message?: unknown }).message)).toContain(
+      'stopped making progress'
+    )
+    expect(runtime.listRunning()).toEqual([])
+  }, 15_000)
 })

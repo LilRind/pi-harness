@@ -134,6 +134,8 @@ export class PiRpcRuntime implements HarnessAdapter {
     private readonly options: {
       extensionPath: string
       configDir: () => string
+      /** Lazy so a changed setting applies to the next timer without a restart. */
+      noProgressTimeoutMs?: () => number
       chatGpt?: Pick<ChatGptAccounts, 'list' | 'hasSelectableModel' | 'fetchResponses'>
       freeModels?: FreeModelService
       workspace?: ConstructorParameters<typeof AgentRuntimeService>[1]
@@ -1099,11 +1101,12 @@ export class PiRpcRuntime implements HarnessAdapter {
   private armNoProgress(live: LiveSession): void {
     this.clearNoProgress(live)
     if (!live.busy || live.pendingPermissions.size > 0) return
+    const limitMs = this.options.noProgressTimeoutMs?.() ?? NO_PROGRESS_LIMIT_MS
     live.noProgressTimer = setTimeout(() => {
       live.noProgressTimer = null
       if (live.busy && !live.pendingPermissions.size && this.live.get(live.id) === live)
         void this.settleNoProgress(live)
-    }, NO_PROGRESS_LIMIT_MS)
+    }, limitMs)
     live.noProgressTimer.unref()
   }
   private clearNoProgress(live: LiveSession): void {

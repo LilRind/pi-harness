@@ -562,6 +562,8 @@ async function bootstrap(): Promise<void> {
       ? path.join(process.resourcesPath, 'desktop-extension/index.mjs')
       : path.resolve(import.meta.dirname, '../../resources/desktop-extension/index.mjs'),
     configDir: () => getPiConfigDir(settingsStore.peek().manualConfigDir),
+    noProgressTimeoutMs: () =>
+      normalizeNoProgressTimeoutMs(settingsStore.peek().noProgressTimeoutMs),
     chatGpt,
     freeModels,
     workspace: desktopHooks
