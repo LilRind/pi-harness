@@ -2,6 +2,65 @@
 
 Release notes describe user-visible additions and fixes.
 
+## 2.4.31 — 2026-12-07
+
+### Fixed
+
+#### Themes
+
+- The Christmas tree star stays whole.
+
+## 2.4.30 — 2026-12-06
+
+### Fixed
+
+#### Themes
+
+- The Christmas tree star stays whole.
+
+## 2.4.29 — 2026-12-06
+
+### Added
+
+#### Themes
+
+- Try the Christmas Night theme with falling snow, lights, snowmen, snowplows, and clickable gifts with festive wishes.
+- The Christmas theme downloads in the background on Pi-Harness 2.4.26 and later. From December 18 through 25, choose whether to switch when invited.
+
+#### Chat
+
+- Hover over the conversation minimap to preview prompts and replies.
+- Open birthday and Christmas gift boxes with a fireworks celebration.
+- Queue messages with Cmd/Ctrl+Enter and press Enter to steer the agent during an active run.
+- Browse queued messages page by page in a panel above the composer.
+
+#### Models
+
+- Browse current model choices for more provider plans.
+
+#### Workspace
+
+- Drag `.code-workspace` files and folders onto the project sidebar to open them together.
+- Import projects from the empty Workspace page. On macOS, select folders and workspace files in one picker.
+
+### Fixed
+
+#### Themes
+
+- Snow, snowplows, and Santa stay in front of the sidebar controls.
+
+#### Workspace
+
+- See how to restore or remove a missing project folder when starting a chat, switching models, or sending a message.
+
+#### Installation
+
+- The Windows installer continues if closing the running application stalls.
+
+#### Security
+
+- Fixed a security issue in project file matching.
+
 ## 2.4.25 — 2026-12-04
 
 ### Added

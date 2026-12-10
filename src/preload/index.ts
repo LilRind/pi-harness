@@ -6,6 +6,7 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
 import { IPC_EVENT, IPC_INVOKE } from '../shared/ipc/channels'
 import { readChatGptConnectProgress } from '../shared/providers/connect-progress'
+import { isCodeWorkspacePath } from '../shared/workspace/project-sources'
 import type { PiSwitchAPI, IpcEventListener } from '../shared/ipc/api-types'
 import type { AppErrorPayload } from '../shared/types/errors'
 import type { HarnessTool } from '../shared/types/harness'
@@ -44,6 +45,15 @@ function onEvent(channel: string, listener: IpcEventListener): () => void {
 }
 
 const api: PiSwitchAPI = {
+  celebrationGift: {
+    get: (occasion) => invoke(IPC_INVOKE.celebrationGiftGet, occasion),
+    generate: (input) => invoke(IPC_INVOKE.celebrationGiftGenerate, input),
+    save: (occasion, greeting) => invoke(IPC_INVOKE.celebrationGiftSave, occasion, greeting)
+  },
+  seasonal: {
+    christmasOffer: () => invoke(IPC_INVOKE.seasonalChristmasOffer),
+    answerChristmasOffer: () => invoke(IPC_INVOKE.seasonalChristmasOfferAnswer)
+  },
   agentSettings: {
     ai: {
       get: () => invoke(IPC_INVOKE.agentSettingsAiGet),
@@ -367,6 +377,7 @@ const api: PiSwitchAPI = {
     pickWorkspaceFile: () => invoke(IPC_INVOKE.workspacePickWorkspaceFile),
     saveWorkspaceFile: () => invoke(IPC_INVOKE.workspaceSaveWorkspaceFile),
     allowRoot: (root) => invoke(IPC_INVOKE.workspaceAllowRoot, { root }),
+    missingRoots: (roots) => invoke(IPC_INVOKE.workspaceMissingRoots, { roots }),
     projectContextMenu: (projectKey, projectRoot, isPinned, locale) =>
       invoke(IPC_INVOKE.workspaceProjectContextMenu, {
         projectKey,
@@ -378,7 +389,9 @@ const api: PiSwitchAPI = {
       invoke(IPC_INVOKE.workspaceSessionFolderContextMenu, { locale }),
     getPathForFile: async (file) => {
       const root = webUtils.getPathForFile(file as never)
-      if (root) await invoke(IPC_INVOKE.workspaceAuthorizeDroppedRoot, { root })
+      // A dropped workspace file is opened through workspace:open-file, which reads its folders.
+      if (root && !isCodeWorkspacePath(root))
+        await invoke(IPC_INVOKE.workspaceAuthorizeDroppedRoot, { root })
       return root
     },
     getActive: () => invoke(IPC_INVOKE.workspaceGetActive),

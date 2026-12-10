@@ -112,6 +112,8 @@ import {
 import { providerKeySchema, backupIdSchema, pathSegmentSchema } from '@shared/schemas/domain'
 import {
   appSettingsPatchSchema,
+  giftGreetingSchema,
+  giftOccasionSchema,
   pickKnownAppSettings,
   backupReasonSchema,
   backupRetentionSchema,
@@ -119,6 +121,7 @@ import {
   configFileSchema,
   modelCompositeIdSchema,
   noArgsSchema,
+  generateGiftSchema,
   optionalBooleanSchema,
   overwriteOptionsSchema,
   projectLinkTargetSchema,
@@ -146,6 +149,10 @@ import type { ProjectIntelligenceService } from '../intelligence/service'
 import type { ArchitectureViewer } from '../intelligence/viewer'
 import type { UniversalSessionService } from '../universal/service'
 import type { UniversalHandoffService } from '../universal/handoff'
+import type { CelebrationGiftService } from '../services/celebration-gift-service'
+import type { SeasonalThemeService } from '../market/seasonal-theme'
+import { registerSeasonalIpc } from './register-seasonal'
+import { z } from 'zod'
 
 export interface Services {
   runtimes: RuntimeManager
@@ -153,6 +160,8 @@ export interface Services {
   architectureViewer: ArchitectureViewer
   universal: UniversalSessionService
   universalHandoff: UniversalHandoffService
+  celebrationGift: CelebrationGiftService
+  seasonal: SeasonalThemeService
   settingsStore: JsonStore<AppSettings>
   uiStateStore: JsonStore<Record<string, unknown>>
   config: PiConfigService
@@ -258,6 +267,33 @@ export function registerIpc(services: Services): void {
     createVoiceHost(config, services.providers, services.workspace)
   )
   const runtimePathGrants = new Map<string, string>()
+
+  ipcMain.handle(IPC_INVOKE.celebrationGiftGet, (_event, ...args) =>
+    wrap(async () => {
+      const [occasion] = parseInput(z.tuple([giftOccasionSchema]), args, 'Invalid gift request')
+      return services.celebrationGift.get(occasion)
+    })
+  )
+  ipcMain.handle(IPC_INVOKE.celebrationGiftGenerate, (_event, ...args) =>
+    wrap(async () => {
+      const [input] = parseInput(
+        z.tuple([generateGiftSchema]),
+        args,
+        'Invalid gift request'
+      )
+      return services.celebrationGift.generate(input)
+    })
+  )
+  ipcMain.handle(IPC_INVOKE.celebrationGiftSave, (_event, ...args) =>
+    wrap(async () => {
+      const [occasion, greeting] = parseInput(
+        z.tuple([giftOccasionSchema, giftGreetingSchema]),
+        args,
+        'Invalid gift greeting'
+      )
+      return services.celebrationGift.save(occasion, greeting)
+    })
+  )
 
   ipcMain.handle(IPC_INVOKE.runtimeDiagnostics, (_event, ...input) =>
     wrap(async () => {
@@ -410,7 +446,11 @@ export function registerIpc(services: Services): void {
   ipcMain.handle(IPC_INVOKE.piBootstrap, () => wrap(() => environment.bootstrap()))
   ipcMain.handle(IPC_INVOKE.piInstallNode, () => wrap(() => environment.installNode()))
   ipcMain.handle(IPC_INVOKE.piReinstall, (_event, target: unknown) =>
-    wrap(() => environment.reinstallPi(parseInput(piMaintenanceTargetSchema, target, 'Invalid Pi installation')))
+    wrap(() =>
+      environment.reinstallPi(
+        parseInput(piMaintenanceTargetSchema, target, 'Invalid Pi installation')
+      )
+    )
   )
   ipcMain.handle(IPC_INVOKE.piGetInstallTask, () => wrap(async () => environment.getTask()))
   ipcMain.handle(IPC_INVOKE.piCancelInstall, () => wrap(() => environment.cancel()))
@@ -1141,6 +1181,7 @@ export function registerIpc(services: Services): void {
   )
 
   registerWorkspaceIpc(ipcMain, wrap, services.workspace, services.chatGpt)
+  registerSeasonalIpc(ipcMain, wrap, services.seasonal)
   registerUniversalIpc(
     ipcMain,
     wrap,

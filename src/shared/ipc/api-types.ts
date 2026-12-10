@@ -1,4 +1,10 @@
 import type { AgentSettingsAPI } from '../agent-settings/schema'
+import type {
+  GiftCollectible,
+  GiftGreeting,
+  GenerateGiftInput,
+  GiftOccasion
+} from '../workspace/celebration-gift'
 import type { ImageModelSize, ImageQuality } from '../models/image-model'
 import type {
   MarketInstalled,
@@ -978,6 +984,17 @@ export interface AgentPermissionDecision {
 }
 
 export interface PiSwitchAPI {
+  celebrationGift: {
+    get(occasion: GiftOccasion): Promise<GiftCollectible | null>
+    generate(input: GenerateGiftInput): Promise<GiftGreeting | null>
+    save(occasion: GiftOccasion, greeting: GiftGreeting): Promise<GiftCollectible>
+  }
+  seasonal: {
+    /** True on December 25 when the Christmas theme is installed and was not offered this year. */
+    christmasOffer(): Promise<boolean>
+    /** Records that the user accepted or declined this year's Christmas theme offer. */
+    answerChristmasOffer(): Promise<void>
+  }
   agentSettings: AgentSettingsAPI
   harnessPlugins: HarnessPluginsAPI
   runtimes: {
@@ -1229,6 +1246,8 @@ export interface PiSwitchAPI {
     pickWorkspaceFile(): Promise<string | null>
     saveWorkspaceFile(): Promise<string | null>
     allowRoot(root: string): Promise<void>
+    /** Known project folders from `roots` that no longer exist on disk. */
+    missingRoots(roots: string[]): Promise<string[]>
     projectContextMenu(
       projectKey: string,
       projectRoot: string,

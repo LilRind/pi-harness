@@ -96,13 +96,13 @@ for (const kind of ['folders', 'code-workspace', 'mixed'] as const) {
     await electronApp.evaluate(({ dialog }) => {
       dialog.showOpenDialog = async () => ({ canceled: true, filePaths: [] })
     })
-    await page.getByTestId('workspace-import-workspace').click()
+    await page.getByTestId('workspace-import-project').click()
     await expect(groups).toHaveCount(0)
 
     await electronApp.evaluate(({ dialog }, selected) => {
       dialog.showOpenDialog = async () => ({ canceled: false, filePaths: selected })
     }, sources)
-    await page.getByTestId('workspace-import-workspace').click()
+    await page.getByTestId('workspace-import-project').click()
     await expect(groups).toHaveCount(1)
     await expect(page.getByTestId('workspace-project-0')).toContainText(projectName)
     await expect(tree.getByTestId(/^session-row-/)).toHaveCount(0)
@@ -116,7 +116,7 @@ for (const kind of ['folders', 'code-workspace', 'mixed'] as const) {
       .toEqual(names)
 
     // Reimporting does not duplicate either the navigation entry or its source folders.
-    await page.getByTestId('workspace-import-workspace').click()
+    await page.getByTestId('workspace-import-project').click()
     await expect(groups).toHaveCount(1)
     if (process.env.PI_HARNESS_DESIGN_QA_DIR) {
       await page.screenshot({
@@ -191,3 +191,104 @@ for (const kind of ['folders', 'code-workspace', 'mixed'] as const) {
     expect(errors).toEqual([])
   })
 }
+
+test('one button imports a single folder as a project', async ({
+  page,
+  electronApp,
+  workspaceRoot
+}) => {
+  const project = path.join(workspaceRoot, 'solo')
+  fs.mkdirSync(project, { recursive: true })
+  await page.locator('a[href="#/workspace"]').click()
+  await page.getByTestId('workspace-section-workspace').click()
+  await electronApp.evaluate(({ dialog }, picked) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [picked] })
+  }, project)
+  await page.getByTestId('workspace-import-project').click()
+  await expect(page.getByTestId('workspace-project-0')).toContainText('solo')
+  await expect(page.getByTestId('composer-editor')).toBeVisible()
+  await expect
+    .poll(() =>
+      page.evaluate(async () =>
+        (await window.piSwitch.workspace.getActive()).folders.map((folder) => folder.role)
+      )
+    )
+    .toEqual(['main'])
+})
+
+test('the empty workspace imports projects from the same entry as the sidebar', async ({
+  page,
+  electronApp,
+  workspaceRoot
+}) => {
+  const project = path.join(workspaceRoot, 'empty-start')
+  fs.mkdirSync(project)
+  // Without a default workspace folder the workspace view asks for a project first.
+  await electronApp.evaluate(({ ipcMain }, channel) => {
+    const original = (ipcMain as any)._invokeHandlers.get(channel)
+    ipcMain.removeHandler(channel)
+    ipcMain.handle(channel, async (...args: any[]) => {
+      const result = await original(...args)
+      return result.ok ? { ...result, data: { ...result.data, folders: [] } } : result
+    })
+  }, IPC_INVOKE.workspaceEnsureDefault)
+  await page.locator('a[href="#/workspace"]').click()
+  const empty = page.getByTestId('workspace-project-required')
+  await expect(empty).toBeVisible()
+  const importButton = empty.getByTestId('workspace-empty-import')
+  const label = (await importButton.textContent())?.trim()
+  expect(label).toBeTruthy()
+  await expect(page.getByTestId('workspace-import-project')).toHaveAttribute('aria-label', label!)
+  // macOS picks folders and workspace files in one dialog; Windows and Linux keep a file entry.
+  await expect(empty.getByTestId('workspace-empty-open-workspace')).toHaveCount(
+    process.platform === 'darwin' ? 0 : 1
+  )
+
+  await electronApp.evaluate(({ dialog }, picked) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [picked] })
+  }, project)
+  await importButton.click()
+  await expect(page.getByTestId('workspace-project-0')).toContainText('empty-start')
+  await expect(empty).toHaveCount(0)
+  await expect(page.getByTestId('composer-editor')).toBeVisible()
+})
+
+test('a deleted project folder is marked and explained instead of failing every action', async ({
+  page,
+  electronApp,
+  workspaceRoot
+}) => {
+  const project = path.join(workspaceRoot, 'vanished')
+  fs.mkdirSync(project)
+  await page.locator('a[href="#/workspace"]').click()
+  await page.getByTestId('workspace-section-workspace').click()
+  await electronApp.evaluate(({ dialog }, picked) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [picked] })
+  }, project)
+  await page.getByTestId('workspace-import-project').click()
+  await expect(page.getByTestId('workspace-project-0')).toContainText('vanished')
+  const composer = page.getByTestId('chat-composer')
+  const editor = composer.getByTestId('composer-editor')
+  const send = composer.getByRole('button', { name: /发送|Send/, exact: true })
+  const missing = page.getByTestId('workspace-project-missing-0')
+  const banner = composer.getByTestId('composer-folder-missing')
+  await editor.fill('Still there?')
+  await expect(send).toBeEnabled()
+  await expect(missing).toHaveCount(0)
+  await expect(banner).toHaveCount(0)
+
+  fs.rmSync(project, { recursive: true, force: true })
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(missing).toBeVisible()
+  await expect(page.getByTestId('workspace-new-project-session-0')).toBeDisabled()
+  await expect(banner).toContainText(project)
+  await expect(send).toBeDisabled()
+  await editor.press('Enter')
+  await expect(editor).toHaveText('Still there?')
+
+  fs.mkdirSync(project)
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(missing).toHaveCount(0)
+  await expect(banner).toHaveCount(0)
+  await expect(send).toBeEnabled()
+})

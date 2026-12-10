@@ -4,6 +4,8 @@ import { useI18n } from 'vue-i18n'
 import { toast } from 'vue-sonner'
 import { useChatViewActive } from '@renderer/composables/chat-view-activity'
 import MessageHistory from './MessageHistory.vue'
+import MessageView from './MessageView.vue'
+import CelebrationGiftCard from './CelebrationGiftCard.vue'
 import FullHistoryDialog from './FullHistoryDialog.vue'
 import ConversationWidthHandles from './ConversationWidthHandles.vue'
 import UniversalOrigin from '@renderer/components/universal/UniversalOrigin.vue'
@@ -28,6 +30,7 @@ import { useModelsStore } from '@renderer/stores/models'
 import { useSettingsStore } from '@renderer/stores/settings'
 import { useHarnessStore } from '@renderer/stores/harness'
 import { useSkillsStore } from '@renderer/stores/skills'
+import { useComposerQueueStore } from '@renderer/stores/composer-queue'
 import { buildMessageFileChanges } from './message-file-changes'
 import { parseSkillInvocation, resolveSkillMention } from './skill-invocation'
 import {
@@ -46,6 +49,7 @@ import { hasRenderableMessageContent } from './message-visibility'
 import type { AgentMessage } from '@shared/types/workspace'
 import type { MessageFileChanges } from './message-file-changes'
 import { inspectRuntimeError } from '@shared/workspace/runtime-error'
+import { celebrationChatIntent, type GiftOccasion } from '@shared/workspace/celebration-gift'
 
 interface ComposerImageModelTarget {
   providerKey: string
@@ -62,10 +66,13 @@ const settings = useSettingsStore()
 const harness = useHarnessStore()
 const skills = useSkillsStore()
 const permission = usePermissionStore()
+const composerQueue = useComposerQueueStore()
 const permissionRequests = computed(() => permission.requestsFor(sessions.currentId))
 const scroller = ref<HTMLElement | null>(null)
 const scrollContent = ref<HTMLElement | null>(null)
 const composer = ref<InstanceType<typeof ChatComposer> | null>(null)
+const queueHost = ref<HTMLElement | null>(null)
+const queueOverlay = ref(0)
 const statsOpen = ref(false)
 const fullHistoryOpen = ref(false)
 const fullHistoryLoading = ref(false)
@@ -104,8 +111,8 @@ function focusComposer() {
 defineExpose({ focusComposer })
 
 const stats = computed(() => agent.sessionStats)
-const followUpQueue = computed(() =>
-  harness.state?.sessionId === sessions.currentId ? harness.state?.queue.followUp : undefined
+const pendingQueue = computed(() =>
+  harness.state?.sessionId === sessions.currentId ? harness.state?.queue : undefined
 )
 const contextUsage = computed(() => agent.state?.contextUsage ?? null)
 const chatContentMaxWidth = computed(() => `${settings.settings?.chatContentMaxWidth ?? 760}px`)
@@ -215,6 +222,25 @@ onBeforeUnmount(() => {
   unbindChatScroll()
 })
 
+// The composer's queue floats over the bottom of the transcript. Reserve the same space
+// below the last message, and lift the scroll buttons, so neither ends up under it.
+let queueHostObserver: ResizeObserver | null = null
+watch(
+  queueHost,
+  (host) => {
+    queueHostObserver?.disconnect()
+    queueHostObserver = null
+    queueOverlay.value = 0
+    if (!host || typeof ResizeObserver === 'undefined') return
+    queueHostObserver = new ResizeObserver(() => {
+      queueOverlay.value = host.offsetHeight
+    })
+    queueHostObserver.observe(host)
+  },
+  { flush: 'post' }
+)
+onBeforeUnmount(() => queueHostObserver?.disconnect())
+
 watch(
   () => agent.completionCount,
   (next, previous) => {
@@ -256,6 +282,18 @@ watch(
 const pendingDrafts = ref(new Map<string, 'message' | 'image'>())
 const pendingDraft = computed(() => pendingDrafts.value.get(workspace.draftKey))
 const submitting = computed(() => pendingDraft.value !== undefined)
+const celebrationReply = ref<{
+  turn: number
+  key: string
+  cwd: string | null
+  prompt: string
+  occasion: GiftOccasion | null
+} | null>(null)
+let celebrationTurn = 0
+const visibleCelebrationReply = computed(() => {
+  const reply = celebrationReply.value
+  return reply?.key === workspace.draftKey && reply.cwd === workspace.currentCwd ? reply : null
+})
 
 async function onSend(
   imageModel: ComposerImageModelTarget | null = null,
@@ -272,7 +310,7 @@ async function onSend(
   }
 }
 
-async function sendDraft(
+function composeDraftRequest(
   imageModel: ComposerImageModelTarget | null,
   mode: AgentMode | undefined,
   literal: boolean
@@ -305,14 +343,69 @@ async function sendDraft(
   const displayText = skillInvocation
     ? [`@${skillInvocation.name}`, skillInvocation.prompt].filter(Boolean).join(' ')
     : text
-  const draftKey = workspace.draftKey
   const images: AgentImageAttachment[] = workspace.draftImages.map(({ data, mimeType }) => ({
     type: 'image',
     data,
     mimeType
   }))
+  return { text, skillInvocation, runtimeText, displayText, images }
+}
+
+function onQueue(mode?: AgentMode) {
+  const sessionId = sessions.currentId
+  if (!sessionId || pendingDrafts.value.has(sessionId)) return
+  const { text, runtimeText, displayText, images } = composeDraftRequest(null, mode, false)
+  if (!displayText && !images.length) return
+  const selectedMode = normalizeAgentMode(mode)
+  composerQueue.enqueue(
+    sessionId,
+    {
+      text,
+      skill: workspace.draftSkill,
+      images: [...workspace.draftImages],
+      mode: selectedMode
+    },
+    {
+      runtimeText,
+      displayText,
+      images,
+      preset: toolPresetForAgentMode(selectedMode, agent.activePreset())
+    }
+  )
+  workspace.clearDraft(sessionId)
+}
+
+async function sendDraft(
+  imageModel: ComposerImageModelTarget | null,
+  mode: AgentMode | undefined,
+  literal: boolean
+) {
+  const { text, skillInvocation, runtimeText, displayText, images } = composeDraftRequest(
+    imageModel,
+    mode,
+    literal
+  )
+  const draftKey = workspace.draftKey
   if (!displayText && !images.length) return
   stickToLatest()
+  const celebration =
+    !imageModel && !skillInvocation && !images.length && !literal
+      ? celebrationChatIntent(text)
+      : null
+  if (celebration) {
+    celebrationReply.value = {
+      turn: ++celebrationTurn,
+      key: draftKey,
+      cwd: workspace.currentCwd,
+      prompt: text,
+      occasion: celebration === 'birthday-date' ? null : celebration
+    }
+    workspace.clearDraft(draftKey)
+    await nextTick()
+    if (active.value && visibleCelebrationReply.value) scheduleScrollSync()
+    return
+  }
+  if (visibleCelebrationReply.value) celebrationReply.value = null
   const selectedMode = normalizeAgentMode(mode)
   const preset = agent.activePreset()
   const effectivePreset = toolPresetForAgentMode(selectedMode, preset)
@@ -329,7 +422,8 @@ async function sendDraft(
         effectivePreset,
         images,
         displayText,
-        permissionMode
+        permissionMode,
+        'steer'
       )
   if (agent.error) return
   workspace.clearDraft(draftKey)
@@ -343,6 +437,7 @@ async function sendDraft(
 }
 
 async function onAbort() {
+  composerQueue.pause(sessions.currentId)
   await agent.abort(sessions.currentId)
 }
 
@@ -425,6 +520,7 @@ function duration(value: number): string {
             v-if="
               !persistedMessages.length &&
               !liveMessage &&
+              !visibleCelebrationReply &&
               !submitting &&
               !agent.loadingSession &&
               !agent.isBusy(sessions.currentId)
@@ -443,6 +539,32 @@ function duration(value: number): string {
             :generating-image="active && pendingDraft === 'image'"
             :live-message="liveMessage"
           />
+          <div
+            v-if="celebrationReply"
+            v-show="visibleCelebrationReply"
+            :key="celebrationReply.turn"
+            class="min-w-0"
+          >
+            <MessageView
+              :message="{ role: 'user', content: celebrationReply.prompt }"
+              :user-name="userName"
+            />
+            <CelebrationGiftCard
+              v-if="celebrationReply.occasion"
+              :occasion="celebrationReply.occasion"
+              :message="celebrationReply.prompt"
+              :model="composer?.getTextModelTarget()"
+              @dismiss="celebrationReply = null"
+            />
+            <p
+              v-else
+              role="status"
+              data-testid="birthday-date-reply"
+              class="my-3 text-[13px] leading-relaxed text-[var(--text-primary)]"
+            >
+              {{ t('celebrationGift.birthday.dateReply') }}
+            </p>
+          </div>
           <div
             v-if="
               (agent.error && !replyAborted) ||
@@ -469,9 +591,16 @@ function duration(value: number): string {
               }}
             </p>
           </div>
+          <div
+            v-if="queueOverlay"
+            aria-hidden="true"
+            data-testid="chat-queue-spacer"
+            :style="{ height: `${queueOverlay}px` }"
+          />
         </div>
       </div>
       <ConversationMinimap
+        :key="sessions.currentId ?? 'new-chat'"
         :target="active ? scroller : null"
         :messages="persistedMessages"
         @release-follow="releaseFollow"
@@ -481,6 +610,7 @@ function duration(value: number): string {
         v-if="hasScrollOverflow"
         data-testid="chat-scroll-controls"
         class="absolute bottom-3 right-4 z-20 flex flex-col gap-1 min-[1080px]:right-[120px]"
+        :style="queueOverlay ? { bottom: `calc(0.75rem + ${queueOverlay}px)` } : undefined"
       >
         <button
           v-if="!atScrollTop"
@@ -505,6 +635,11 @@ function duration(value: number): string {
           <ArrowDown aria-hidden="true" class="size-3.5" :stroke-width="1.9" />
         </button>
       </div>
+      <div
+        ref="queueHost"
+        data-testid="chat-queue-host"
+        class="pointer-events-none absolute inset-x-0 bottom-0 z-20 px-4 min-[1080px]:pr-[132px]"
+      />
       <Transition name="session-hud">
         <section
           v-if="statsOpen"
@@ -661,8 +796,10 @@ function duration(value: number): string {
       ref="composer"
       :sound-enabled="completionSound.enabled.value"
       :submitting="submitting"
-      :follow-up-queue="followUpQueue"
+      :pending-queue="pendingQueue"
+      :queue-target="queueHost"
       @send="onSend"
+      @queue="onQueue"
       @view-history="viewFullHistory"
       @abort="onAbort"
       @toggle-sound="toggleCompletionSound"
@@ -714,7 +851,8 @@ function duration(value: number): string {
       </span>
       <div
         v-if="stats?.tokens.input || stats?.tokens.output"
-        class="ml-auto inline-flex shrink-0 items-center gap-2 border-l border-[var(--border-subtle)] px-3 tabular-nums"
+        data-testid="chat-status-tokens"
+        class="chat-status-tokens ml-auto inline-flex shrink-0 items-center gap-2 border-l border-[var(--border-subtle)] px-3 tabular-nums"
       >
         <span v-if="stats?.tokens.input" class="inline-flex items-center gap-1">
           <ArrowUp aria-hidden="true" class="size-3" />{{ compactNumber(stats.tokens.input) }}

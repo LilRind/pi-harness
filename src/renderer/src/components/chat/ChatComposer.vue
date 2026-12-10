@@ -25,9 +25,10 @@ import {
   composerThinkingLevels,
   resolveAvailableThinkingLevels
 } from './thinking-levels'
-import { shouldSendComposerKey } from './composer-keys'
+import { shouldQueueComposerKey, shouldSendComposerKey } from './composer-keys'
 import { useWorkspaceStore, type ChatDraftImage } from '@renderer/stores/workspace'
 import { useAgentStore } from '@renderer/stores/agent'
+import { useComposerQueueStore } from '@renderer/stores/composer-queue'
 import { useCompactionStore } from '@renderer/stores/compaction'
 import { useSessionStore } from '@renderer/stores/sessions'
 import { useChatGptAccounts } from '@renderer/stores/chatgpt-accounts'
@@ -56,6 +57,8 @@ import {
   BookOpen,
   Boxes,
   Check,
+  ChevronDown,
+  ChevronUp,
   Clock3,
   CircleOff,
   Hand,
@@ -64,12 +67,14 @@ import {
   LoaderCircle,
   Minimize2,
   MoreHorizontal,
+  Pencil,
   Plus,
   Square,
   ShieldCheck,
   ShieldAlert,
   SquareTerminal,
   Target,
+  Trash2,
   Volume2,
   VolumeX,
   Wrench,
@@ -103,7 +108,9 @@ interface ComposerImageModelTarget {
 const props = defineProps<{
   soundEnabled: boolean
   submitting?: boolean
-  followUpQueue?: readonly string[]
+  pendingQueue?: { steering: readonly string[]; followUp: readonly string[] }
+  /** Where the queue panel floats; without one it renders above the input band. */
+  queueTarget?: HTMLElement | null
 }>()
 const AGENT_MODE_LABEL_KEYS: Record<AgentMode, string> = {
   agent: 'workspace.modeAgent',
@@ -123,6 +130,7 @@ const LARGE_PASTE_THRESHOLD = 8_000
 
 const emit = defineEmits<{
   send: [imageModel: ComposerImageModelTarget | null, mode?: AgentMode, literal?: boolean]
+  queue: [mode: AgentMode]
   viewHistory: []
   abort: []
   toggleSound: []
@@ -174,16 +182,105 @@ let historyCursor: {
 let dragDepth = 0
 const permission = usePermissionStore()
 const agentMode = ref<AgentMode>(normalizeAgentMode(settings.settings?.defaultAgentMode ?? 'agent'))
-const queuePreviews = computed(() => {
+const composerQueue = useComposerQueueStore()
+const queueModifier =
+  typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform) ? '⌘' : 'Ctrl'
+const queuedItems = computed(() => composerQueue.itemsFor(sessions.currentId))
+const queuePaused = computed(() => composerQueue.isPaused(sessions.currentId))
+const pendingPreviews = computed(() => {
   const directives = ADD_MENU_MODES.map(agentModeDirective)
-  return (props.followUpQueue ?? []).map((message) => {
+  const preview = (message: string) => {
     const prefix = directives.find((directive) => directive && message.startsWith(directive))
     return message
       .slice(prefix?.length ?? 0)
       .trim()
       .split('\n', 1)[0]
-  })
+  }
+  return [
+    ...(props.pendingQueue?.steering ?? []).map((message) => ({
+      kind: 'steering' as const,
+      text: preview(message)
+    })),
+    ...(props.pendingQueue?.followUp ?? []).map((message) => ({
+      kind: 'followUp' as const,
+      text: preview(message)
+    }))
+  ]
 })
+const queueCount = computed(() => pendingPreviews.value.length + queuedItems.value.length)
+const QUEUE_PAGE_SIZE = 2
+const queuePage = ref(0)
+const queueRows = computed(() => [
+  ...pendingPreviews.value.map((preview, index) => ({
+    type: 'pending' as const,
+    key: `pending-${index}`,
+    ...preview
+  })),
+  ...queuedItems.value.map((item, index) => ({
+    type: 'queued' as const,
+    key: item.id,
+    number: index + 1,
+    item
+  }))
+])
+const queuePageCount = computed(() =>
+  Math.max(1, Math.ceil(queueRows.value.length / QUEUE_PAGE_SIZE))
+)
+const currentQueuePage = computed(() => Math.min(queuePage.value, queuePageCount.value - 1))
+const visibleQueueRows = computed(() => {
+  const start = currentQueuePage.value * QUEUE_PAGE_SIZE
+  return queueRows.value.slice(start, start + QUEUE_PAGE_SIZE)
+})
+
+function flipQueuePage(step: 1 | -1) {
+  queuePage.value = Math.min(Math.max(currentQueuePage.value + step, 0), queuePageCount.value - 1)
+}
+
+watch(
+  () => queuedItems.value.length,
+  (next, previous) => {
+    // Show the page holding a message the user just queued.
+    if (next > previous) queuePage.value = queuePageCount.value - 1
+    else queuePage.value = currentQueuePage.value
+  }
+)
+watch(
+  () => sessions.currentId,
+  () => {
+    queuePage.value = 0
+  }
+)
+function queuedPreview(text: string): string {
+  return text.trim().split('\n', 1)[0]
+}
+
+function runQueued(id: string) {
+  const sessionId = sessions.currentId
+  if (!sessionId || inputLocked.value) return
+  emit('unlockAudio')
+  void composerQueue.runNow(sessionId, id)
+}
+
+function removeQueued(id: string) {
+  const sessionId = sessions.currentId
+  if (sessionId) composerQueue.remove(sessionId, id)
+}
+
+function editQueued(id: string) {
+  const sessionId = sessions.currentId
+  if (!sessionId || inputLocked.value) return
+  const item = composerQueue.remove(sessionId, id)
+  if (!item) return
+  const current = workspace.draft
+  workspace.draft = current.trim() ? `${item.draft.text}\n${current}` : item.draft.text
+  if (item.draft.skill && !workspace.draftSkill) workspace.draftSkill = item.draft.skill
+  workspace.addDraftImages(item.draft.images)
+  agentMode.value = item.draft.mode
+  historyCursor = null
+  syncEditorText()
+  focus()
+  setEditorSelection(item.draft.text.length)
+}
 
 function switchComposerMode(mode: AgentMode) {
   if (busy.value || inputLocked.value) return
@@ -207,6 +304,11 @@ const permissionModeValue = computed({
 // `isBusy`, so a task running in another conversation never marks this one as
 // busy (e.g. showing 终止 on a session that is idle).
 const busy = computed(() => agent.isBusy(sessions.currentId))
+const folderMissingPath = computed(() => {
+  const cwd = sessions.current?.cwd ?? workspace.currentCwd
+  return workspace.isRootMissing(cwd) ? cwd : null
+})
+const sessionFolderMissing = computed(() => Boolean(sessions.currentId && folderMissingPath.value))
 const toolsApplying = computed(() => agent.isApplyingTools(sessions.currentId))
 const manualCompacting = computed(() => compaction.isRunning(sessions.currentId))
 const inputLocked = computed(
@@ -261,7 +363,7 @@ function focus() {
   void nextTick(() => setEditorSelection(workspace.draft.length))
 }
 
-defineExpose({ focus })
+defineExpose({ focus, getTextModelTarget })
 
 const freeSnapshot = ref<FreeModelSnapshot>({
   models: [],
@@ -409,18 +511,26 @@ const modelOptions = computed(() => {
   return options
 })
 
+const textModelValue = computed(() => {
+  if (agent.state?.model) return `${agent.state.model.provider}/${agent.state.model.id}`
+  if (!sessions.currentId && models.draftFreeModel)
+    return `${FREE_PROVIDER_KEY}/${models.draftFreeModel}`
+  if (!sessions.currentId && chatGpt.effectiveDraftModel)
+    return `${chatGpt.effectiveDraftModel.provider}/${chatGpt.effectiveDraftModel.modelId}`
+  return models.active.providerKey && models.active.modelId
+    ? `${models.active.providerKey}/${models.active.modelId}`
+    : ''
+})
+
+function getTextModelTarget() {
+  const value = textModelValue.value
+  const slash = value.indexOf('/')
+  if (slash > 0) return { providerKey: value.slice(0, slash), modelId: value.slice(slash + 1) }
+  return undefined
+}
+
 const modelValue = computed({
-  get: () => {
-    if (imageModelValue.value) return imageModelValue.value
-    if (agent.state?.model) return `${agent.state.model.provider}/${agent.state.model.id}`
-    if (!sessions.currentId && models.draftFreeModel)
-      return `${FREE_PROVIDER_KEY}/${models.draftFreeModel}`
-    if (!sessions.currentId && chatGpt.effectiveDraftModel)
-      return `${chatGpt.effectiveDraftModel.provider}/${chatGpt.effectiveDraftModel.modelId}`
-    return models.active.providerKey && models.active.modelId
-      ? `${models.active.providerKey}/${models.active.modelId}`
-      : ''
-  },
+  get: () => imageModelValue.value ?? textModelValue.value,
   set: async (value: string) => {
     const [provider, ...rest] = value.split('/')
     const modelId = rest.join('/')
@@ -430,6 +540,10 @@ const modelValue = computed({
       !modelOptions.value.some((option) => option.value === value && !option.disabled)
     )
       return
+    if (sessionFolderMissing.value) {
+      toast.error(t('workspace.projectFolderMissing', { path: folderMissingPath.value }))
+      return
+    }
     if (provider === FREE_PROVIDER_KEY && !freeSnapshot.value.privacyAccepted) {
       pendingFreeModel.value = { value, sessionId: sessions.currentId }
       return
@@ -456,11 +570,7 @@ const modelValue = computed({
         chatGpt.useAccountDefault = false
       }
     } catch (cause) {
-      const message =
-        cause && typeof cause === 'object' && 'message' in cause
-          ? String(cause.message)
-          : String(cause)
-      toast.error(t('workspace.modelSwitchFailed'), { description: message })
+      toast.error(t('workspace.modelSwitchFailed'), { description: getErrorMessage(cause) })
     } finally {
       modelSwitching.value = false
     }
@@ -577,6 +687,7 @@ const hasTooManyImageSources = computed(
 const canSend = computed(
   () =>
     !inputLocked.value &&
+    !folderMissingPath.value &&
     pendingImageCount.value === 0 &&
     workspace.canChat &&
     (selectedImageModel.value
@@ -614,6 +725,33 @@ function emitSend(literal = false) {
     agentMode.value,
     ...(literal ? ([true] as const) : [])
   )
+}
+
+/** Cmd/Ctrl+Enter queues behind a running task; with nothing to wait for it sends right away. */
+function queueDraft() {
+  if (hasUnsupportedImages.value) {
+    warnImageUnsupported()
+    return
+  }
+  if (hasTooManyImageSources.value) {
+    toast.warning(t('workspace.imageLimit', { count: 1 }))
+    return
+  }
+  const slash = !workspace.draftSkill && parseChatSlashInput(workspace.draft)
+  const queueable =
+    Boolean(sessions.currentId) &&
+    !selectedImageModel.value &&
+    !slash &&
+    (busy.value || queuedItems.value.length > 0)
+  if (!queueable) {
+    if (canSend.value || slash) emitSend()
+    return
+  }
+  if (!canSend.value) return
+  historyCursor = null
+  slashQuery.value = null
+  unknownSlash.value = false
+  emit('queue', agentMode.value)
 }
 
 function loadSlashCommands(): Promise<void> | undefined {
@@ -1206,6 +1344,11 @@ function onKeydown(e: KeyboardEvent) {
     replaceEditorSelection('\n')
     return
   }
+  if (shouldQueueComposerKey(e)) {
+    e.preventDefault()
+    queueDraft()
+    return
+  }
   if (shouldSendComposerKey(e)) {
     e.preventDefault()
     if (hasUnsupportedImages.value) warnImageUnsupported()
@@ -1510,6 +1653,7 @@ onBeforeUnmount(() => {
 <template>
   <div
     data-testid="chat-composer"
+    data-snow-surface="composer"
     class="command-console relative overflow-visible bg-[var(--bg-workspace)] px-4 py-3 transition-colors min-[1080px]:pr-[132px]"
     :class="[
       dragActive ? 'bg-[var(--accent-tint)] shadow-[inset_0_0_0_1px_var(--accent)]' : '',
@@ -1520,6 +1664,150 @@ onBeforeUnmount(() => {
     @dragleave="onDragLeave"
     @drop="onDrop"
   >
+    <Teleport :to="queueTarget ?? 'body'" :disabled="!queueTarget">
+      <section
+        v-if="queueCount"
+        data-testid="composer-queue"
+        :aria-label="$t('workspace.harnessQueue')"
+        class="composer-queue pointer-events-auto mb-2 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-surface-raised)] text-xs shadow-[var(--shadow-popover)]"
+      >
+        <div
+          class="flex items-center gap-1.5 px-3 pb-1 pt-2 font-medium text-[var(--text-secondary)]"
+        >
+          <Clock3 aria-hidden="true" class="size-3.5" />
+          <span>{{ $t('workspace.harnessQueue') }}</span>
+          <span class="tabular-nums text-[var(--text-tertiary)]">{{ queueCount }}</span>
+          <span class="ml-auto flex items-center gap-2">
+            <span
+              v-if="queuePaused"
+              data-testid="composer-queue-paused"
+              class="inline-flex items-center gap-1 font-normal text-[var(--text-tertiary)]"
+              :title="$t('workspace.queuePausedHint')"
+            >
+              <Hand aria-hidden="true" class="size-3" />
+              {{ $t('workspace.queuePaused') }}
+            </span>
+            <span
+              v-if="queuePageCount > 1"
+              data-testid="composer-queue-pager"
+              class="inline-flex items-center gap-0.5 font-normal text-[var(--text-tertiary)]"
+            >
+              <span data-testid="composer-queue-page" class="mr-0.5 tabular-nums">
+                {{ currentQueuePage + 1 }}/{{ queuePageCount }}
+              </span>
+              <button
+                type="button"
+                data-testid="composer-queue-prev"
+                class="inline-flex size-5 items-center justify-center rounded-[var(--radius-sm)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-40"
+                :aria-label="$t('workspace.queuePrevPage')"
+                :title="$t('workspace.queuePrevPage')"
+                :disabled="currentQueuePage === 0"
+                @click="flipQueuePage(-1)"
+              >
+                <ChevronUp aria-hidden="true" class="size-3.5" />
+              </button>
+              <button
+                type="button"
+                data-testid="composer-queue-next"
+                class="inline-flex size-5 items-center justify-center rounded-[var(--radius-sm)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-40"
+                :aria-label="$t('workspace.queueNextPage')"
+                :title="$t('workspace.queueNextPage')"
+                :disabled="currentQueuePage >= queuePageCount - 1"
+                @click="flipQueuePage(1)"
+              >
+                <ChevronDown aria-hidden="true" class="size-3.5" />
+              </button>
+            </span>
+          </span>
+        </div>
+        <ol
+          data-testid="composer-queue-list"
+          class="space-y-px px-1.5 pb-1.5"
+          :class="{ 'composer-queue-list--paged': queuePageCount > 1 }"
+        >
+          <template v-for="row in visibleQueueRows" :key="row.key">
+            <li
+              v-if="row.type === 'pending'"
+              data-testid="composer-pending-item"
+              class="flex h-7 items-center gap-2 rounded-[var(--radius-sm)] px-1.5 text-[var(--text-secondary)]"
+            >
+              <LoaderCircle aria-hidden="true" class="size-3 shrink-0 animate-spin" />
+              <span class="min-w-0 flex-1 truncate">
+                {{ row.text || $t('workspace.harnessArtifactType.image') }}
+              </span>
+              <span class="shrink-0 text-[10.5px] text-[var(--text-tertiary)]">
+                {{
+                  $t(
+                    row.kind === 'steering' ? 'workspace.queueSteering' : 'workspace.queueFollowUp'
+                  )
+                }}
+              </span>
+            </li>
+            <li
+              v-else
+              data-testid="composer-queue-item"
+              class="group flex h-7 items-center gap-2 rounded-[var(--radius-sm)] px-1.5 hover:bg-[var(--bg-hover)]"
+            >
+              <span class="w-3 shrink-0 text-right tabular-nums text-[var(--text-tertiary)]">
+                {{ row.number }}
+              </span>
+              <span
+                class="min-w-0 flex-1 truncate text-[var(--text-primary)]"
+                :title="row.item.request.displayText"
+              >
+                {{
+                  queuedPreview(row.item.request.displayText) ||
+                  $t('workspace.harnessArtifactType.image')
+                }}
+              </span>
+              <span
+                v-if="row.item.draft.images.length"
+                class="inline-flex shrink-0 items-center gap-0.5 tabular-nums text-[var(--text-tertiary)]"
+              >
+                <ImagePlus aria-hidden="true" class="size-3" />
+                {{ row.item.draft.images.length }}
+              </span>
+              <span
+                class="flex shrink-0 items-center gap-0.5 opacity-60 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
+              >
+                <button
+                  type="button"
+                  data-testid="composer-queue-run"
+                  class="inline-flex size-6 items-center justify-center rounded-[var(--radius-sm)] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-raised)] hover:text-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-40"
+                  :aria-label="$t('workspace.queueRunNow')"
+                  :title="$t('workspace.queueRunNow')"
+                  :disabled="inputLocked"
+                  @click="runQueued(row.item.id)"
+                >
+                  <ArrowUp aria-hidden="true" class="size-3.5" :stroke-width="2" />
+                </button>
+                <button
+                  type="button"
+                  data-testid="composer-queue-edit"
+                  class="inline-flex size-6 items-center justify-center rounded-[var(--radius-sm)] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-raised)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-40"
+                  :aria-label="$t('workspace.queueEdit')"
+                  :title="$t('workspace.queueEdit')"
+                  :disabled="inputLocked"
+                  @click="editQueued(row.item.id)"
+                >
+                  <Pencil aria-hidden="true" class="size-3" />
+                </button>
+                <button
+                  type="button"
+                  data-testid="composer-queue-remove"
+                  class="inline-flex size-6 items-center justify-center rounded-[var(--radius-sm)] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-raised)] hover:text-[var(--danger)]"
+                  :aria-label="$t('workspace.queueRemove')"
+                  :title="$t('workspace.queueRemove')"
+                  @click="removeQueued(row.item.id)"
+                >
+                  <Trash2 aria-hidden="true" class="size-3" />
+                </button>
+              </span>
+            </li>
+          </template>
+        </ol>
+      </section>
+    </Teleport>
     <div class="composer-band">
       <div
         class="cockpit-only command-console-label mb-1 font-[family-name:var(--font-mono)] text-[8px] font-semibold tracking-[0.2em] text-[var(--accent)]"
@@ -1535,28 +1823,6 @@ onBeforeUnmount(() => {
         @change="onFileChange"
         @cancel="onFileCancel"
       />
-      <section
-        v-if="queuePreviews.length"
-        data-testid="composer-follow-up-queue"
-        :aria-label="$t('workspace.harnessQueue')"
-        class="mb-2 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-xs"
-      >
-        <div class="mb-1 flex items-center gap-1.5 font-medium text-[var(--text-secondary)]">
-          <Clock3 aria-hidden="true" class="size-3.5" />
-          <span>{{ $t('workspace.harnessQueue') }}</span>
-          <span class="tabular-nums text-[var(--text-tertiary)]">{{ queuePreviews.length }}</span>
-        </div>
-        <ol
-          class="max-h-24 list-inside list-decimal space-y-1 overflow-auto text-[var(--text-primary)]"
-        >
-          <li v-for="(message, index) in queuePreviews" :key="index" class="truncate">
-            {{ message || $t('workspace.harnessArtifactType.image') }}
-          </li>
-        </ol>
-        <p class="mt-1 text-[var(--text-tertiary)]">
-          {{ t('workspace.queueItemActionsUnavailable') }}
-        </p>
-      </section>
       <div v-if="workspace.draftImages.length" class="mb-2 flex flex-wrap gap-2">
         <div
           v-for="image in workspace.draftImages"
@@ -1583,6 +1849,17 @@ onBeforeUnmount(() => {
           </button>
         </div>
       </div>
+      <p
+        v-if="folderMissingPath"
+        data-testid="composer-folder-missing"
+        role="alert"
+        class="mb-2 flex items-start gap-1.5 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-[11.5px] text-[var(--danger)]"
+      >
+        <CircleOff aria-hidden="true" class="mt-px size-3.5 shrink-0" />
+        <span class="min-w-0 break-words">
+          {{ $t('workspace.projectFolderMissing', { path: folderMissingPath }) }}
+        </span>
+      </p>
       <p v-if="hasUnsupportedImages" class="mb-2 text-[11px] text-[var(--danger)]">
         {{ $t('workspace.imageUnsupported') }}
       </p>
@@ -1935,7 +2212,7 @@ onBeforeUnmount(() => {
               :default-model="recommendedDefault"
               :thinking-levels="thinkingStops"
               :thinking-labels="thinkingLabels"
-              :disabled="busy"
+              :disabled="busy || sessionFolderMissing"
               :switching="modelSwitching"
               :refresh-group="$t('providerAccounts.freeModels')"
               :refresh-label="$t('providerAccounts.freeRefresh')"
@@ -2017,7 +2294,9 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <p class="command-console-hint mt-2 px-2 text-[10.5px] text-[var(--text-tertiary)]">
-        {{ $t('workspace.sendHint') }}
+        {{
+          $t(busy ? 'workspace.sendHintBusy' : 'workspace.sendHint', { modifier: queueModifier })
+        }}
       </p>
       <div
         v-if="dragActive"
@@ -2097,6 +2376,16 @@ onBeforeUnmount(() => {
   /* Enable container queries so the control row can degrade to icon-only
    * buttons based on the composer band's own width, not the window's. */
   container-type: inline-size;
+}
+
+.composer-queue {
+  width: min(100%, var(--chat-composer-max-width, var(--chat-content-max-width, 760px)));
+  margin-inline: auto;
+}
+
+/* Keeps a full page's height (two 28px rows, their gap and bottom padding) on a shorter last page. */
+.composer-queue-list--paged {
+  min-height: calc(2 * 1.75rem + 1px + 0.375rem);
 }
 
 .command-console--ultra {

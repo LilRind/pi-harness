@@ -6,9 +6,11 @@ import os from 'node:os'
 import path from 'node:path'
 import { deflateRawSync } from 'node:zlib'
 import { afterEach, describe, expect, it } from 'vitest'
+import { OFFICIAL_CATALOG_URL, OFFICIAL_RELEASE_PREFIX } from '@shared/market/catalog'
 import { MarketCatalogClient } from './catalog-client'
 import { assertZipEntryMode, extractMarketZip } from './extract'
 import { MarketInstaller } from './installer'
+import { CHRISTMAS_THEME_PACKAGE, SeasonalThemeService } from './seasonal-theme'
 import { MarketService } from './service'
 
 const cleanup: string[] = []
@@ -29,6 +31,7 @@ const PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
   'base64'
 )
+const SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="5"/></svg>'
 
 function zipFiles(files: Array<{ name: string; data: Buffer }>): { zip: Buffer; unpackedSize: number } {
   const locals: Buffer[] = []
@@ -145,9 +148,96 @@ describe('market zip extraction', () => {
   it('rejects a symlink entry', () => {
     expect(() => assertZipEntryMode(0o120000 << 16)).toThrow(/Rejected archive entry type/)
   })
+
+  it('rejects SVG assets in pet archives', async () => {
+    const dir = await temporary()
+    const archive = packed([{ name: 'assets/scene.svg', data: Buffer.from(SVG) }])
+    const file = path.join(dir, 'pet.zip')
+    await fs.writeFile(file, archive.zip)
+    await expect(extractMarketZip(file, path.join(dir, 'out'), archive.unpackedSize)).rejects.toThrow(
+      /Rejected archive file: assets\/scene\.svg/
+    )
+  })
 })
 
 describe('market installer', () => {
+  it.each([
+    ['2.4.25', false],
+    ['2.4.26', true],
+    ['2.4.27', true],
+    ['3.0.0', true]
+  ])('prefetches the Christmas theme on %s when compatible', async (appVersion, compatible) => {
+    const userData = await temporary()
+    const supportedVersions = '>=2.4.26'
+    const metadata = { name: CHRISTMAS_THEME_PACKAGE, version: '1.0.0' }
+    const manifest = {
+      formatVersion: 1,
+      id: 'christmas',
+      name: 'Christmas Night',
+      version: metadata.version,
+      author: 'wangmiao',
+      description: 'Christmas Night',
+      license: 'MIT',
+      compatiblePiHarness: supportedVersions,
+      preview: 'preview.png',
+      variants: [
+        {
+          id: 'christmasSnowman',
+          skinId: 'christmas-snowman',
+          name: 'Christmas Night',
+          appearance: 'dark',
+          portrait: false,
+          accent: '#eebe5b',
+          frameWidth: 1,
+          frameHeight: 1
+        }
+      ]
+    }
+    const archive = packed([
+      { name: 'package.json', data: Buffer.from(JSON.stringify(metadata)) },
+      { name: 'theme-pack.json', data: Buffer.from(JSON.stringify(manifest)) },
+      { name: 'preview.png', data: PNG }
+    ])
+    const release = `${OFFICIAL_RELEASE_PREFIX}theme-christmas-v1.0.0`
+    const archiveName = 'theme-christmas-v1.0.0.zip'
+    const entry = catalogPackage(release, archiveName, archive, {
+      ...metadata,
+      kind: 'theme',
+      compatible: supportedVersions
+    })
+    const requests: string[] = []
+    const market = new MarketService({
+      userData,
+      petRoot: path.join(userData, 'pets'),
+      appVersion,
+      fetcher: async (input: Parameters<typeof fetch>[0]) => {
+        requests.push(String(input))
+        if (input === OFFICIAL_CATALOG_URL) {
+          return Response.json({ schemaVersion: 1, packages: [entry] })
+        }
+        if (input === entry.downloadUrl) return new Response(new Uint8Array(archive.zip))
+        throw new Error(`Unexpected market request: ${input}`)
+      },
+      pets: {
+        install: async () => {
+          throw new Error('Unexpected pet install')
+        },
+        remove: async () => {
+          throw new Error('Unexpected pet removal')
+        }
+      }
+    })
+    const seasonal = new SeasonalThemeService({ directory: userData, market })
+
+    await expect(seasonal.prefetch()).resolves.toBe(compatible)
+    expect(requests).toEqual(
+      compatible ? [OFFICIAL_CATALOG_URL, entry.downloadUrl] : [OFFICIAL_CATALOG_URL]
+    )
+    expect((await market.installed()).themes.map((theme) => theme.packId)).toEqual(
+      compatible ? ['christmas'] : []
+    )
+  })
+
   it('installs a theme from the catalog and keeps an unknown directory', async () => {
     const dir = await temporary()
     const built = packed([
@@ -175,14 +265,16 @@ describe('market installer', () => {
                 accent: '#3aa0ff',
                 frameWidth: 330,
                 frameHeight: 384,
-                portraitAsset: 'assets/portrait.png'
+                portraitAsset: 'assets/portrait.png',
+                cssImages: { '--market-fixture-scene': 'assets/scene.svg' }
               }
             ]
           })
         )
       },
       { name: 'preview.png', data: PNG },
-      { name: 'assets/portrait.png', data: PNG }
+      { name: 'assets/portrait.png', data: PNG },
+      { name: 'assets/scene.svg', data: Buffer.from(SVG) }
     ])
     let base = ''
     base = await listen((request, response) => {
@@ -205,6 +297,7 @@ describe('market installer', () => {
     })
     const result = await installer.install('@piharness/theme-deepseek')
     expect(result).toMatchObject({ packId: 'deepseek', updated: false })
+    await expect(fs.readFile(path.join(root, 'themes', 'deepseek', 'assets', 'scene.svg'), 'utf8')).resolves.toBe(SVG)
     await expect(fs.readFile(path.join(root, 'themes', 'manual', 'keep.txt'), 'utf8')).resolves.toBe('keep')
     await expect(fs.readFile(path.join(root, 'registry.json'), 'utf8')).resolves.toContain('sha512-abc')
     const again = await installer.install('@piharness/theme-deepseek')

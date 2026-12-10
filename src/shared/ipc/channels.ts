@@ -273,6 +273,7 @@ export const IPC_INVOKE = {
   workspaceSaveWorkspaceFile: invoke('workspace:save-workspace-file'),
   workspaceAuthorizeDroppedRoot: invoke('workspace:authorize-dropped-root'),
   workspaceAllowRoot: invoke('workspace:allow-root'),
+  workspaceMissingRoots: invoke('workspace:missing-roots'),
   workspaceProjectContextMenu: invoke('workspace:project-context-menu'),
   workspaceSessionFolderContextMenu: invoke('workspace:session-folder-context-menu'),
   workspaceGetActive: invoke('workspace:get-active'),
@@ -315,6 +316,11 @@ export const IPC_INVOKE = {
   agentRespondPermission: invoke('agent:respond-permission'),
 
   pasteSave: invoke('paste:save'),
+  celebrationGiftGet: invoke('celebration-gift:get'),
+  celebrationGiftGenerate: invoke('celebration-gift:generate'),
+  celebrationGiftSave: invoke('celebration-gift:save'),
+  seasonalChristmasOffer: invoke('seasonal:christmas-offer'),
+  seasonalChristmasOfferAnswer: invoke('seasonal:christmas-offer-answer'),
 
   harnessGetState: invoke('harness:get-state'),
   harnessGetTools: invoke('harness:get-tools'),

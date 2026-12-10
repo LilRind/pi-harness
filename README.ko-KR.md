@@ -479,16 +479,16 @@ Pi-Harness는 공식 [Pi Coding Agent와 Pi Agent Harness](https://github.com/ea
 
 **PR 기여자**
 
-<table>
-  <tr>
-    <td align="center">
-      <img src="https://avatars.githubusercontent.com/u/244436357?v=4" width="64" height="64" alt="HenryArch" /><br /><a href="https://github.com/HenryArch"><b>HenryArch</b></a><br />
-      <a href="https://github.com/wangmiaozero/pi-harness/pull/8">PR #8</a>
-    </td>
-  </tr>
-</table>
+<p>
+  <a href="https://github.com/wangmiaozero/pi-harness/pull/8" title="HenryArch · PR #8"><img src="https://wsrv.nl/?url=avatars.githubusercontent.com/u/244436357&amp;w=128&amp;h=128&amp;fit=cover&amp;mask=circle" width="56" height="56" alt="HenryArch" /></a>
+  <a href="https://github.com/wangmiaozero/pi-harness/pull/27" title="geycha · PR #27"><img src="https://wsrv.nl/?url=avatars.githubusercontent.com/u/74646460&amp;w=128&amp;h=128&amp;fit=cover&amp;mask=circle" width="56" height="56" alt="geycha" /></a>
+</p>
 
 Pi-Harness를 개선하는 PR을 환영합니다. 프로젝트를 더 좋게 만들어 주시는 모든 기여자분께 감사드립니다!
+
+## 기여자
+
+<a href="https://github.com/wangmiaozero/pi-harness/graphs/contributors"><img src="https://contrib.rocks/image?repo=wangmiaozero/pi-harness&amp;max=100&amp;columns=12" alt="기여자" /></a>
 
 ## 라이선스
 

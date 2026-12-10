@@ -38,6 +38,7 @@ secrets.bin
 .cursor/
 .codex/
 .codex-qa/
+/.pi-harness-pack-preview-*/
 *.local
 *.suo
 *.ntvs*
@@ -77,3 +78,6 @@ e2e/.auth/
 # Local release signing material (public trust is stored as JSON)
 .release-keys/
 *.private.pem
+
+# Agents documentation
+AGENTS.md
