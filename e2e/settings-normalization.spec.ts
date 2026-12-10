@@ -43,6 +43,7 @@ test('pet sleep minutes keep the typed digits after the field is cleared', async
   await input.press('0')
   await expect(input).toHaveValue('90')
   await expect.poll(() => readPetSleepMinutes(page)).toBe(90)
+  await input.evaluate((element) => element.scrollIntoView({ block: 'center' }))
   await screenshot(page, testInfo, 'ac1-pet-sleep-typed.png')
 })
 
