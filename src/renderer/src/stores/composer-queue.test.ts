@@ -163,6 +163,28 @@ describe('composer task queue', () => {
     expect(queue.isPaused('session-1')).toBe(true)
   })
 
+  it('puts a sent-now item back at the front and pauses when its own send fails', async () => {
+    // The real agent store reports a caught failure as a null return, not a throw.
+    window.piSwitch = {
+      on: vi.fn(() => () => undefined),
+      agent: { state: vi.fn().mockRejectedValue(new Error('Runtime unavailable')) }
+    } as unknown as PiSwitchAPI
+    const agent = useAgentStore()
+    const queue = useComposerQueueStore()
+    agent.runningIds = ['session-1']
+    queue.enqueue('session-1', ...entry('first'))
+    const now = queue.enqueue('session-1', ...entry('now'))
+    queue.enqueue('session-1', ...entry('second'))
+
+    await expect(queue.runNow('session-1', now.id)).resolves.toBe(false)
+    expect(queue.itemsFor('session-1').map((item) => item.draft.text)).toEqual([
+      'now',
+      'first',
+      'second'
+    ])
+    expect(queue.isPaused('session-1')).toBe(true)
+  })
+
   it('keeps an item when the session is still applying tool changes', async () => {
     const { agent, queue, send } = setup()
     const item = queue.enqueue('session-1', ...entry('first'))
