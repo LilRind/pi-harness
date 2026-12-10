@@ -115,11 +115,40 @@ describe('composer task queue', () => {
     expect(sentTexts(send)).toEqual([['runtime:later', 'followUp']])
   })
 
+  it('sends a running-task item now even when an unrelated error lands during the send', async () => {
+    const { agent, queue, send } = setup()
+    send.mockImplementation(async () => {
+      // A different event from the running task writes the shared store error
+      // while the steer request for the queued item is still in flight.
+      agent.error = 'The running task hit a provider error'
+      return 'session-1'
+    })
+    const item = queue.enqueue('session-1', ...entry('now'))
+    await flushPromises()
+
+    await expect(queue.runNow('session-1', item.id)).resolves.toBe(true)
+    expect(sentTexts(send)).toEqual([['runtime:now', 'steer']])
+    expect(queue.itemsFor('session-1')).toEqual([])
+    expect(queue.isPaused('session-1')).toBe(false)
+  })
+
+  it('sends a queued item as a normal new task when the session is idle', async () => {
+    const { agent, queue, send } = setup()
+    const isBusy = vi.spyOn(agent, 'isBusy').mockReturnValue(true)
+    const item = queue.enqueue('session-1', ...entry('now'))
+    await flushPromises()
+    expect(send).not.toHaveBeenCalled()
+
+    isBusy.mockReturnValue(false)
+    await expect(queue.runNow('session-1', item.id)).resolves.toBe(true)
+    expect(sentTexts(send)).toEqual([['runtime:now', 'followUp']])
+    expect(queue.itemsFor('session-1')).toEqual([])
+  })
+
   it('puts a failed item back at the front and pauses instead of retrying in a loop', async () => {
     const { agent, queue, send } = setup()
     send.mockImplementation(async () => {
-      agent.error = 'Provider unavailable'
-      return 'session-1'
+      throw new Error('Provider unavailable')
     })
     queue.enqueue('session-1', ...entry('first'))
     queue.enqueue('session-1', ...entry('second'))
