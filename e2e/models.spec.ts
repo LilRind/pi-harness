@@ -30,11 +30,16 @@ test.describe('Models', () => {
     const id = dialog.getByLabel(/模型 ID|Model ID/)
     const context = dialog.getByLabel(/上下文窗口|Context window/)
     const output = dialog.getByLabel(/最大输出 token|Max output tokens/)
-    await id.fill('gpt-6.1-sol')
+    await id.fill('gpt-6.3-astra')
     await id.press('Escape')
     await expect(context).toHaveValue('1050000')
     await expect(output).toHaveValue('128000')
-    for (const name of [/视觉|Vision/, /工具|Tools/, /推理|Reasoning/, /流式|Streaming/])
+    for (const name of [
+      /视觉理解|Image understanding/,
+      /工具|Tools/,
+      /推理|Reasoning/,
+      /流式|Streaming/
+    ])
       await expect(dialog.getByRole('checkbox', { name })).toBeChecked()
     await dialog.getByRole('button', { name: /显示高级选项|Show advanced/ }).click()
     await expect(dialog.getByLabel('off', { exact: true })).toHaveValue('')

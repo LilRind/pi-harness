@@ -47,6 +47,7 @@ import type { ProjectIntelligenceAPI } from '../intelligence/schema'
 import type {
   ProviderProfile,
   ModelDefinition,
+  ModelVisibilityUpdate,
   ActiveModel,
   ApiKeySpec,
   DiscoveredProviderModel,
@@ -96,6 +97,7 @@ import type {
 } from '../types/workspace'
 import type { FixedToolPreset } from '../workspace/tool-presets'
 import type { PermissionMode } from '../workspace/permission-mode'
+import type { ProjectMentionSearch, ProjectMentionResult } from '../workspace/project-reference'
 import type { AgentMode } from '../workspace/agent-mode'
 import type {
   AgentHandoff,
@@ -933,12 +935,20 @@ export interface ImageModelRequest {
   providerKey: string
   modelId: string
   prompt: string
+  /** Vector illustration is opt-in, never an automatic fallback. */
+  mode?: 'image' | 'svg'
+  promptModel?: { providerKey: string; modelId: string }
   size?: ImageModelSize
   quality?: ImageQuality
   sourceImage?: {
     mimeType: 'image/png' | 'image/jpeg' | 'image/webp'
     base64: string
     fileName: string
+  }
+  /** Transparent pixels mark the area to change. It matches the source image size. */
+  maskImage?: {
+    mimeType: 'image/png'
+    base64: string
   }
 }
 
@@ -1112,7 +1122,7 @@ export interface PiSwitchAPI {
     delete(id: string, options?: { overwrite?: boolean }): Promise<void>
     setActive(input: unknown, options?: { overwrite?: boolean }): Promise<ActiveModel>
     getActive(): Promise<ActiveModel>
-    setVisibility(entries: { id: string; enabled: boolean }[]): Promise<ModelDefinition[]>
+    setVisibility(entries: ModelVisibilityUpdate[]): Promise<ModelDefinition[]>
     fastMode(): Promise<boolean>
     setFastMode(enabled: boolean): Promise<boolean>
     invokeImage(input: ImageModelRequest & { requestId?: string }): Promise<ImageModelResult>
@@ -1285,6 +1295,7 @@ export interface PiSwitchAPI {
       workspaceFile?: string | null
     }): Promise<AgentWorkspace>
     search(query: string, scope?: FileSearchScope, folderId?: string): Promise<FileSearchHit[]>
+    searchMentions(input: ProjectMentionSearch): Promise<ProjectMentionResult[]>
     openInTerminal(directory: string): Promise<void>
     relocateFolder(folderId: string, path: string): Promise<AgentWorkspace>
     listRecent(): Promise<RecentWorkspace[]>
