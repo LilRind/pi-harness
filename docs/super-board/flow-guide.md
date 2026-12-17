@@ -13,7 +13,8 @@
 1. 主人当次的启动指令，包括里面的授权范围。
 2. 目标仓库自己的规则（仓库根的 `AGENTS.md`）。
 3. super-board（s-b）托管技能。看板内的一切以它为准。
-4. 本文件。它只写 s-b 没有覆盖的部分：Orca 怎么接、看板外怎么做、什么时候找人。
+4. 技能 `pi-harness-sb-flow`（Klaus home：`C:\Users\13374\.orca\bots\klaus\skills\pi-harness-sb-flow\SKILL.md`）：pi-harness s-b 流程的权威入口，self-contained，可直接闭环。本文件辅助它，两者冲突时改本文件；s-b 托管技能（上一条）仍管看板内机制。
+5. 本文件。它只写 s-b 没有覆盖的部分：Orca 怎么接、看板外怎么做、什么时候找人。
 
 本文件和 s-b 的原文对不上时，改本文件。本文件与 `docs/super-board/flow-guide.md` 落盘版冲突时，以落盘版为准。
 
@@ -118,7 +119,7 @@ s-b 原生用会话内的子代理当车道 worker。这里只换这一处：
 
 🙋 的解除方式是人本人评论 `done`。s-b 的 Trust boundary 写明 agent 永远不替人写这个 `done`；agent 用的是用户的 GitHub 身份，也不例外。
 
-### 3.5 评审引擎政策（2026-12-15，主人拍板）
+### 3.5 评审引擎政策（2026-12-15，主人拍板；默认供应商与 kimi 保留 2026-12-17 更新）
 
 五轴评审用固定混合轴位，不再整轮换后端：
 
@@ -131,15 +132,18 @@ s-b 原生用会话内的子代理当车道 worker。这里只换这一处：
 | 沙箱外验证 | `rv-4` | `claude` | 要起子进程、构建和真实应用，只有 cc worker 能做 |
 | 裁决（adjudicate） | `rv-5` | `claude` | 同上 |
 
-- **降级只许换模型供应商**：`rv-2a` 的 Codex 节点在火山额度耗尽后，用智谱额度开 Codex（`agent=codex` 加裸名 `glm-5.4`）；**禁止把 `rv-2a` 降级成 cc worker 加智谱模型**。其余四轴同样是 `agent=claude` 不变，只在 `ccs-claude-zhipu--*` 和 `ccs-claude-huoshan-2--*` 之间换供应商。
-- **两家都不可用**：火山和智谱都开不出 Codex 节点时，停下并回报主人，由主人决定；不静默降级，不自行换成别的引擎或渠道。
-- **命名体系**：`agent=codex` 用裸模型名（`glm-5.4`、`glm-5.3`、`glm-5.3-flash`、`glm-5-turbo`）；`agent=claude` 用带供应商前缀的名字（`ccs-claude-zhipu--*` / `ccs-claude-huoshan-2--*`）。写错一边就是错配。
+注（2026-12-17）：ccswitch 已切聚合模式，`ccs-*` 聚合 id 重新有效（12-15 起「网关拒全部聚合 id」的状态成为历史）。⚠ Claude 侧裸模型名无效：代理把认不出的名字静默送到默认路由，不报错。现行路由、档位与复审排法以 Klaus `memory/dispatch-rules.md` 模型路由节为准。
+
+- **rv-2a 恒为 Codex 节点**，默认智谱裸名 `glm-5.4`；智谱不可用时停下回报主人（不换成 kimi）；**禁止把 `rv-2a` 降级成 cc worker 加智谱模型**。其余四轴同样是 `agent=claude` 不变，默认 `ccs-claude-zhipu--glm-5.4[1m]`（评审模型与实现模型不同）；kimi 只留给合并前整线复审。
+- **命名体系**：`agent=codex` 用裸模型名（`glm-5.4`、`glm-5.3`、`glm-5.3-flash`、`glm-5-turbo`）或 `ccs-huoshan-2/` 前缀名；`agent=claude` 只认聚合 id（`ccs-claude-zhipu--*` / `ccs-claude-huoshan-2--*`）。写错一边就是错配。GLM 系列一律走智谱，火山托管的 GLM 型号不用（2026-12-17 主人裁定）。
 - **执行点**：`.replay/lead/rv/gen.js` 按模板引擎硬校验，`rv-2a` 违规直接 throw；引擎或模型命名与矩阵不符时一个文件都不写。开跑前先核对 gen.js 政策校验通过；任何引擎偏离需主人确认。
 - 任何渠道都不用 `ccs-xhyapi-*`，也不拿它做备用或故障转移。
 
 ## 4. 看板外 · 交付：从 Done 到 issue 关闭
 
 Done 的含义是「代码在看板的 base 分支（fork `staging`）上」。把它送到上游，按 2026-12-14 e588 的新形态：**从基于最新上游 main 的已审交付分支直开上游 PR，不经 fork staging 中转**。执行者是一个 Claude worker（kept open），后面几步续派它，它记得分支、PR 和验证方法。
+
+同一批次有多条交付线碰到同一个文件时（首例 #40/#41 的 `agent.test.ts`）：两条线的 PR 正文互相引用，提示合并顺序；先落 `main` 的那条线不动，后落的线在修复轮（4.3）里 `merge origin/main`，并把调用点改成自己的口径（只动测试调用点属于 I1 类预判点，不算范围外）；任何新提交都会让已审快照失效，照既定做法做增量复审并重新过门。
 
 ### 4.1 建交付分支并开上游 PR
 
@@ -148,6 +152,7 @@ Done 的含义是「代码在看板的 base 分支（fork `staging`）上」。�
 - 交付分支的 HEAD 就是复审对象；复审在该 SHA 上通过后，合并门 pin 这个 SHA（见 4.4）。复审之后任何新提交都会让该 SHA 失效，必须重新复审、重新过门。
 - 推到 fork，向上游开 PR。标题和正文按上游的规则写。正文关联原 issue：PR 解决了整个 issue 就写 `Closes #N`，只解决一部分就写 `Refs #N`（wishlist 多子项用 `Addresses #N`，避免合并时自动关掉整个 issue）。
 - 完成标准：PR 相对上游默认分支只有本 issue 的提交；每个提交的 author 和 committer 都是用户本人；交付分支 HEAD 与已审 SHA 一致。
+- 候选池的优化/重构类（主人 2026-12-15 拍板，首例 #41）：照常单独提上游 PR。上游只认 `feat:` / `fix:` 标题，纯重构用 `refactor:` 标题，正文直说动机并问维护者收不收；唯一例外是作者明确说不接收优化结构的 PR，这时停下并报主人。候选池的发现没有上游 issue 可关联时，PR 正文不写 `Closes` / `Refs`。
 
 ### 4.2 等 CI
 
@@ -156,6 +161,8 @@ Done 的含义是「代码在看板的 base 分支（fork `staging`）上」。�
 同一个 worker 阻塞等待：用 `gh event listen --resource <PR 地址> --event com.github.pull_request.check_suite.status.changed.v1 --timeout 10m`，每次事件后再读一次 `gh pr checks`；最多 6 轮、总时长不超过 90 分钟。不轮询，不跑 `gh run watch`，不安排后台或定时监控。这是上游「禁止盯 CI/CD」的唯一例外，由用户 2026-12-09 批准，只限这一步。
 
 完成标准：拿到一次 `gh pr checks` 的结果，全绿且无未解决评审线程，或者有明确的红。
+
+flake 上报协议（2026-12-16）：红绝不合并不变；CI 红先 `gh run rerun <run-id> --failed` 重跑失败的 job（不加提交），最多两轮，两轮仍非全绿就带证据（红 job 清单、与 PR diff 的交集分析、两轮互为镜像的对照）报主人裁决（flake 豁免合并、继续等上游修，或放弃该 PR），裁决权在主人，agent 不自行豁免。
 
 ### 4.3 修复回路
 
@@ -250,20 +257,22 @@ Orca、模型、沙箱是本机的，换机器要重查。核实日期：2026-12
 
 ### 6.2 模型
 
-不用任何 `ccs-xhyapi-*`（按量计费）。评审和 Build 用不同模型，两个评审轴也错开。协调类聊天固定跑健康默认路由，不单独换强档；升档只发生在 worker 层。
+不用任何 `ccs-xhyapi-*`（按量计费）。评审和 Build 用不同模型，两个评审轴也错开。协调类聊天固定跑健康默认路由，不单独换强档；升档只发生在 worker 层。**每次派单显式写 `--model` 和 `--effort`，不写「实现默认档」这类有歧义的说法。**
 
 | 用途 | agent | `--model` |
 |---|---|---|
 | 编排会话 | Claude | 健康默认路由（会话模型；不单独换强档） |
-| 车道 worker（Build、QA、Review）、交付、CI 修复、沙箱外验证 | Claude | `ccs-claude-huoshan-2--deepseek-v4-1-flash-261017`（额度紧按 dispatch-rules 档位换） |
-| Spec 轴（rv-2a） | Codex | 裸名 `glm-5.4`（火山耗尽用智谱裸名；禁止 cc+智谱） |
-| Standards 轴（rv-2b） | Claude | `ccs-*` 前缀，按 lane-models §6 |
+| 车道 worker（Build、QA、Review）、交付、CI 修复、沙箱外验证 | Claude | `ccs-claude-zhipu--glm-5.3-flash[1m]`（功能票 high；机械票 medium 试点、done-check 做闸门；额度紧按 dispatch-rules 档位换） |
+| Spec 轴（rv-2a） | Codex | 裸名 `glm-5.4`（智谱；不可用停下问主人，不换 kimi；禁止 cc+智谱） |
+| Standards 轴（rv-2b） | Claude | `ccs-claude-zhipu--glm-5.4[1m]`（智谱强档，评审模型与实现不同） |
 | code-grounder（rv-2c） | Claude | `ccs-*` 前缀，按 lane-models §6 |
 | historian（rv-2d） | Claude | `ccs-*` 前缀，按 lane-models §6 |
 | 沙箱外取证（rv-4） | Claude | `ccs-*` 前缀，按 lane-models §6 |
 | 裁决（rv-5） | Claude | `ccs-*` 前缀，按 lane-models §6 |
 
-QA 想换模型时，kimi-k3-1-pro 在 Claude worker 上的确切 id 还没实测。Claude Code 里车道代理定义钉的路由见 `lane-models.md`。
+注（2026-12-17）：ccswitch 已切聚合模式，表中 `ccs-*` 聚合 id 重新有效（12-15 起「网关拒全部聚合 id」成为历史）。⚠ Claude 侧裸模型名无效：代理把认不出的名字静默送到默认路由，不报错。现行路由与档位以 Klaus `memory/dispatch-rules.md` 模型路由节为准。
+
+kimi 在 Claude worker 上的 id 是 `ccs-claude-huoshan-2--kimi-k3-1-pro-261024[1m]`，只留给合并前整线复审。Claude Code 里车道代理定义钉的路由见 `lane-models.md`。
 
 ### 6.3 沙箱
 
@@ -288,7 +297,7 @@ QA 想换模型时，kimi-k3-1-pro 在 Claude worker 上的确切 id 还没实�
 - 车道 worker 怎么用上主检出里的 s-b 脚本和 worktree 约定（Orca 工作区里没有 `.claude\`）。
 - `gh event listen` 对上游仓库的订阅仍不稳（12-10 两轮零事件）；按 4.2 的 10 分钟轮次 + 读一次状态兜底，是否还有更可靠的写法待测。
 - fork `staging` 的冷安装锁文件缺 win32 绑定（见 6.4），尚未修；会卡看板合并门。
-- 1–5 票的 `/implement-spec` 后接合并尾巴还没有完整真跑过一次（12-14 因 #25 已交付而未强跑）。
+- 1–5 票的 `/implement-spec` 后接合并尾巴：已验证。2026-12-16 首次完整闭环（findings 4+12 → 四票实现 → 双轴复审 → 两条交付分支 → 上游 PR #40/#41；#40 已被维护者合并，#41 CI 复验中）。
 
 ## 8. 经验
 
@@ -319,8 +328,8 @@ QA 想换模型时，kimi-k3-1-pro 在 Claude worker 上的确切 id 还没实�
 |---|---|
 | 上游 PR 从基于最新上游 main 的已审交付分支直开，不经 staging 中转（#39 首例） | 交付分支从上游 main 切出，只带已审改动；复审和合并门都 pin 该分支 HEAD；staging 只做后台集成线 |
 | fork CI 不作门，上游全套 CI 是唯一 CI 门 | fork Actions 保持关闭；只看上游 CI，全绿且无未解决线程才合并，红绝不合并 |
-| 评审引擎固定混合轴位，整轮换后端会破坏独立性 | rv-2a 每轮固定 Codex；降级只换供应商（火山→智谱裸名），禁止 cc+智谱；两家都不可用时 halt 问主人 |
-| Codex 和 Claude 的模型名不通用 | codex 用裸名（glm-5.4）；claude 用 `ccs-*` 前缀；gen.js 硬闸会在错配时 throw |
+| 评审引擎固定混合轴位，整轮换后端会破坏独立性 | rv-2a 每轮固定 Codex（智谱 glm-5.4）；智谱不可用 halt 问主人，不换 kimi；禁止 cc+智谱 |
+| Codex 和 Claude 的模型名不通用 | codex 用裸名（glm-5.4）与 ccs-huoshan-2/ 前缀名；claude 只认 ccs-* 聚合 id（裸名会被静默送默认路由）；gen.js 硬闸会在错配时 throw |
 | 模型档位只对 `worker-start` 生效，handoff 给常驻 bot 没有 `--model` | 需要控档位的活起 worker；常驻 bot 跑自己会话的模型，审计记派发时的 `--model` |
 | 外发/不可逆动作的批准，卡片按钮和转达都不算 | 被拦即停；请主人在执行者会话里原话打字点名批准，或由 Klaus 转达后主人再打字确认 |
 | 合并后 issue 还开着不一定是失败 | wishlist 多子项用 `Addresses #N`，合并后保持 OPEN 是正确结果；只有整 issue 完成才用 `Closes #N` |
