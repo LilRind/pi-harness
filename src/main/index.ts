@@ -105,6 +105,7 @@ import { IPC_EVENT } from '@shared/ipc/channels'
 import { SkillRegistry } from './capabilities/skill-registry'
 import { CapabilityService } from './capabilities/capability-service'
 import { PiPackageManager } from './packages/package-manager'
+import { initSentryTelemetry } from './telemetry'
 import { PiPackageRegistry } from './packages/pi-package-registry'
 import { BuiltinSkillService } from './skills/builtin-skill-service'
 import { PackageHealthError, PathDeniedError } from './services/errors'
@@ -194,6 +195,8 @@ if (!gotLock) {
 }
 
 async function bootstrap(): Promise<void> {
+  // Earliest bootstrap point: telemetry only activates when PI_SENTRY_DSN is set.
+  const telemetryEnabled = initSentryTelemetry()
   PetService.registerScheme()
   initAppPaths(app)
 
@@ -282,7 +285,8 @@ async function bootstrap(): Promise<void> {
     mainWindow = createMainWindow(
       selectedAppIconPath(settings),
       initialHash,
-      selectWindowStartup(forcedStartup)
+      selectWindowStartup(forcedStartup),
+      telemetryEnabled
     )
     if (userActivation) {
       const created = mainWindow

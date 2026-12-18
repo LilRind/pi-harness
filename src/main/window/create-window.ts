@@ -16,7 +16,8 @@ import { installArchitectureFullscreen } from './architecture-fullscreen'
 export function createMainWindow(
   iconPath: string,
   initialHash: string | undefined,
-  startup: WindowStartup
+  startup: WindowStartup,
+  telemetry = false
 ): BrowserWindow {
   const rendererEntry = path.join(import.meta.dirname, '../renderer/index.html')
   const developmentRendererUrl =
@@ -85,12 +86,13 @@ export function createMainWindow(
   if (developmentRendererUrl) {
     const url = new URL(developmentRendererUrl)
     url.searchParams.set('startup', startup)
+    if (telemetry) url.searchParams.set('sentry', '1')
     if (initialHash) url.hash = initialHash
     void win.loadURL(url.href)
     log.app.info('loaded development renderer')
   } else {
     void win.loadFile(rendererEntry, {
-      query: { startup },
+      query: { startup, ...(telemetry ? { sentry: '1' } : {}) },
       ...(initialHash ? { hash: initialHash } : {})
     })
   }

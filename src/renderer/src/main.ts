@@ -35,6 +35,12 @@ import {
   setInstalledThemeAssets
 } from '@renderer/utils/visual-skin'
 import { publishInstalledCatalog } from '@renderer/market/catalog'
+import { initRendererTelemetry } from './telemetry'
+
+// Fork-only telemetry: the main process adds sentry=1 to this window's URL
+// only when PI_SENTRY_DSN is configured. Runs before mount so renderer
+// auto-capture covers the whole UI session.
+initRendererTelemetry()
 
 // Main sets nativeTheme before creating the window, including a saved dark theme.
 if (startupScheme === 'flow') document.documentElement.dataset.cinematicFlow = 'on'

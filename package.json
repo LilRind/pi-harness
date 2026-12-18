@@ -94,6 +94,7 @@
     "@internationalized/date": "3.12.4",
     "@lezer/highlight": "^1.2.5",
     "@lucide/vue": "^1.90.0",
+    "@sentry/electron": "7.15.0",
     "@tanstack/vue-query": "^5.108.7",
     "@xmldom/xmldom": "^0.9.12",
     "agent-aura": "^1.1.1",
