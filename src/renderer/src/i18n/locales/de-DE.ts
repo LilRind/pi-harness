@@ -1549,6 +1549,8 @@ export const deDE: MessageTree = {
     pasteSaveFailed: 'Eingefügte Dateien konnten nicht gespeichert werden',
     mentionProject: 'Dateien und Ordner',
     mentionSkills: 'Skills',
+    mentionSessions: 'Arbeitssitzungen',
+    mentionSessionUnavailable: 'Sitzungsverweise können noch nicht gesendet werden. Entferne sie vor dem Senden.',
     mentionRecent: 'Zuletzt verwendet',
     mentionGit: 'Git-Änderungen',
     mentionFile: 'Projektdatei referenzieren',

@@ -263,6 +263,7 @@ it('scopes mention search and prompt references to the runtime working directory
       {
         agent: { getSessionCwd: () => cwd, prompt },
         access: { assertAllowed: realpath },
+        sessions: { list: async () => [] },
         git: { status: async () => null }
       } as unknown as WorkspaceServices
     )
@@ -298,5 +299,77 @@ it('scopes mention search and prompt references to the runtime working directory
     )
   } finally {
     await rm(cwd, { recursive: true, force: true })
+  }
+})
+
+it('returns only persisted readable sessions belonging to the project, distinguished by ID and time', async () => {
+  const base = await realpath(await mkdtemp(path.join(tmpdir(), 'pi-harness-session-mentions-')))
+  try {
+    const cwd = path.join(base, 'main')
+    const worktree = path.join(base, 'worktree')
+    const other = path.join(base, 'other')
+    const history = path.join(base, 'sessions')
+    await Promise.all([cwd, worktree, other, history].map((dir) => mkdir(dir)))
+    const candidates = [
+      ['one', cwd, cwd],
+      ['two', worktree, cwd],
+      ['current', cwd, cwd],
+      ['elsewhere', other, other],
+      ['missing', cwd, cwd],
+      ['unknown', cwd, ''],
+      ['stale-project', other, cwd],
+      ['stale-id', cwd, cwd],
+      ['outside-log', cwd, cwd]
+    ].map(([id, dir, projectRoot], index) => ({
+      id,
+      cwd: dir,
+      projectRoot,
+      projectKey: projectRoot,
+      name: 'Shared title',
+      modified: `2026-12-${20 + index}T00:00:00Z`,
+      path: path.join(id === 'outside-log' ? base : history, id + '.jsonl')
+    }))
+    for (const { id, cwd, path } of candidates) {
+      if (id === 'missing') continue
+      const header = { type: 'session', id: id === 'stale-id' ? 'wrong' : id, cwd }
+      await writeFile(path, JSON.stringify(header) + '\n')
+    }
+    const handlers = new Map<string, (...args: unknown[]) => Promise<unknown>>()
+    registerWorkspaceIpc(
+      {
+        handle: (channel: string, handler: (...args: unknown[]) => Promise<unknown>) =>
+          handlers.set(channel, handler)
+      } as unknown as IpcHandleRegistrar,
+      async (fn) => ({ ok: true, data: await fn() }),
+      {
+        agent: { getSessionCwd: () => cwd },
+        access: { assertAllowed: realpath },
+        git: { status: async () => null },
+        sessions: { list: async () => candidates, sessionsRoot: () => history },
+        worktrees: {
+          resolveProject: async (dir: string) => ({ projectRoot: dir === worktree ? cwd : dir })
+        }
+      } as unknown as WorkspaceServices
+    )
+    const search = handlers.get(IPC_INVOKE.workspaceSearchMentions)!
+    await expect(search(null, { cwd, sessionId: 'current', query: 'shared' })).resolves.toEqual({
+      ok: true,
+      data: [candidates[1], candidates[0]].map(({ id, name, modified }) => ({
+        kind: 'session',
+        sessionId: id,
+        title: name,
+        modified,
+        group: 'sessions'
+      }))
+    })
+    await expect(
+      search(null, { cwd: other, sessionId: 'current', query: 'shared' })
+    ).rejects.toThrow('does not match')
+    const draft = (await search(null, { cwd, query: 'shared' })) as {
+      data: { sessionId: string }[]
+    }
+    expect(draft.data.map(({ sessionId }) => sessionId)).toEqual(['current', 'two', 'one'])
+  } finally {
+    await rm(base, { recursive: true, force: true })
   }
 })

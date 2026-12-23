@@ -1550,6 +1550,8 @@ export const enUS = {
     pasteSaveFailed: 'Failed to save pasted files',
     mentionProject: 'Files and folders',
     mentionSkills: 'Skills',
+    mentionSessions: 'Work sessions',
+    mentionSessionUnavailable: 'Session references are unavailable for sending. Remove them before sending.',
     mentionRecent: 'Recently used',
     mentionGit: 'Git changes',
     mentionFile: 'Reference a project file',

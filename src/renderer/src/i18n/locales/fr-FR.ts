@@ -1548,6 +1548,8 @@ export const frFR: MessageTree = {
     pasteSaveFailed: "Échec de l'enregistrement des fichiers collés",
     mentionProject: 'Fichiers et dossiers',
     mentionSkills: 'Compétences',
+    mentionSessions: 'Sessions de travail',
+    mentionSessionUnavailable: 'Les références de session ne peuvent pas encore être envoyées. Retirez-les avant l’envoi.',
     mentionRecent: 'Récents',
     mentionGit: 'Modifications Git',
     mentionFile: 'Référencer un fichier du projet',

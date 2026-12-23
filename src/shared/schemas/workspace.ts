@@ -95,6 +95,7 @@ export const projectMentionSearchSchema = z.strictObject({
     .max(512)
     .refine((value) => !value.includes('\0')),
   kind: projectReferenceKindSchema.optional(),
+  newSessionTitle: z.string().min(1).max(256).optional(),
   recent: z.array(projectReferenceSchema).max(MAX_PROJECT_REFERENCES).optional()
 })
 

@@ -881,6 +881,10 @@ async function submitSlashCommand() {
     if (workspace.draftKey !== key || workspace.draft !== original || commandDrafts.has(key)) return
     command = findChatCommand(slashCommands.value, parsed.name)
   }
+  if (workspace.draftReferences?.items.some((item) => item.kind === 'session')) {
+    toast.warning(t('workspace.mentionSessionUnavailable'))
+    return
+  }
   if (!command) {
     unknownSlash.value = true
     syncSkillMenu()
@@ -1111,12 +1115,14 @@ function onComposerInput(event?: Event) {
   unknownSlash.value = false
   const text = editorTextValue()
   const key = text.replaceAll('\u00a0', ' ')
+  const previous = workspace.draft.replaceAll('\u00a0', ' ')
   const inputType = event instanceof InputEvent ? event.inputType : ''
+  const inserted =
+    inputType === 'insertText' && event instanceof InputEvent ? (event.data?.length ?? 0) : 0
+  const start = (editorSelection()?.start ?? -1) - inserted
+  const end = start + previous.length - key.length + inserted
   const direction = inputType === 'historyUndo' ? -1 : inputType === 'historyRedo' ? 1 : 0
-  const sameText =
-    direction && key === workspace.draft.replaceAll('\u00a0', ' ')
-      ? sameTextReferenceEdits.get(key)
-      : undefined
+  const sameText = direction && key === previous ? sameTextReferenceEdits.get(key) : undefined
   const nextIndex = sameText ? sameText.index + direction : -1
   const undo = direction ? referenceUndo.get(key) : undefined
   rememberUndoReferences()
@@ -1125,7 +1131,17 @@ function onComposerInput(event?: Event) {
     const snapshot = sameText.states[nextIndex]
     workspace.setReferenceDraft(text, snapshot?.cwd ?? null, snapshot?.items ?? [])
   } else if (undo) workspace.setReferenceDraft(text, undo.cwd, undo.items)
-  else workspace.draft = text
+  else if (
+    workspace.draftReferences &&
+    start >= 0 &&
+    end >= start &&
+    (inputType === 'insertText' || inputType.startsWith('delete')) &&
+    previous.slice(0, start) === key.slice(0, start) &&
+    previous.slice(end) === key.slice(start + inserted)
+  ) {
+    const { cwd, items } = workspace.draftReferences
+    workspace.setReferenceDraft(text, cwd, moveReferences(items, start, end, inserted))
+  } else workspace.draft = text
   if (event instanceof InputEvent && event.isComposing) {
     skillMention.value = null
     slashQuery.value = null
@@ -1271,7 +1287,10 @@ function selectMention(choice: MentionOption) {
     toast.warning(t('workspace.mentionOtherProject'))
     return
   }
-  const reference = { kind: choice.kind, path: choice.path, start: mention.start }
+  const reference: DraftProjectReference =
+    choice.kind === 'session'
+      ? { kind: 'session', sessionId: choice.sessionId, title: choice.name, start: mention.start }
+      : { kind: choice.kind, path: choice.path, start: mention.start }
   const duplicate = existing?.items.some((item) => projectReferenceId(item) === choice.id)
   if (duplicate) {
     editReferenceText(mention.start, mention.end, '', cwd)
@@ -1290,7 +1309,8 @@ function selectMention(choice: MentionOption) {
     cwd,
     reference
   )
-  rememberProjectMention(cwd, { kind: reference.kind, path: reference.path })
+  if (reference.kind !== 'session')
+    rememberProjectMention(cwd, { kind: reference.kind, path: reference.path })
 }
 
 function removeProjectReference(reference: DraftProjectReference) {
@@ -2149,7 +2169,10 @@ onBeforeUnmount(() => {
             <span
               v-for="reference in referenceChips"
               :key="projectReferenceId(reference)"
-              :title="reference.path"
+              :title="reference.kind === 'session' ? reference.title : reference.path"
+              :data-mention-session-id="
+                reference.kind === 'session' ? reference.sessionId : undefined
+              "
               data-testid="composer-reference-chip"
               class="inline-flex max-w-full items-center gap-1 rounded-[var(--radius-xs)] bg-[var(--accent-tint)] px-1.5 text-xs text-[var(--accent)]"
             >
@@ -2159,14 +2182,16 @@ onBeforeUnmount(() => {
                 aria-hidden="true"
               />
               <span class="truncate">{{
-                reference.kind === 'directory'
-                  ? reference.path + '/'
-                  : reference.path.split('/').at(-1)
+                reference.kind === 'session'
+                  ? reference.title
+                  : reference.kind === 'directory'
+                    ? reference.path + '/'
+                    : reference.path.split('/').at(-1)
               }}</span>
               <button
                 type="button"
                 :disabled="inputLocked"
-                :aria-label="`${$t('common.delete')} ${reference.path}`"
+                :aria-label="`${$t('common.delete')} ${reference.kind === 'session' ? reference.title : reference.path}`"
                 class="inline-flex size-5 shrink-0 items-center justify-center rounded hover:bg-[var(--bg-hover)]"
                 @click="removeProjectReference(reference)"
               >

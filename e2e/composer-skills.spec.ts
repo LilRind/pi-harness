@@ -4,6 +4,7 @@ import http from 'node:http'
 import { execFileSync } from 'node:child_process'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { test, expect } from './fixtures'
+import { seedWorkspaceSession } from './workspace-fixtures'
 
 test('mentions installed Skills from the workspace composer', async ({ page }) => {
   await page.locator('a[href="#/workspace"]').click()
@@ -255,7 +256,8 @@ async function importProject(page: Page, electronApp: ElectronApplication, root:
 test('selects project references with the keyboard and restores each project draft', async ({
   page,
   electronApp,
-  workspaceRoot
+  workspaceRoot,
+  piAgentDir
 }) => {
   const first = path.join(workspaceRoot, 'alpha')
   const second = path.join(workspaceRoot, 'beta')
@@ -265,6 +267,9 @@ test('selects project references with the keyboard and restores each project dra
   fs.writeFileSync(path.join(first, 'app', 'logic.ts'), 'alpha')
   fs.writeFileSync(path.join(first, 'tools', 'logic.ts'), 'tools')
   fs.writeFileSync(path.join(second, 'beta-only.md'), 'beta')
+  seedWorkspaceSession(piAgentDir, first, 'same-title-one', 'Shared history')
+  seedWorkspaceSession(piAgentDir, first, 'same-title-two', 'Shared history')
+  seedWorkspaceSession(piAgentDir, second, 'other-history', 'Shared history')
   execFileSync('git', ['-C', first, 'init', '--quiet'])
   execFileSync('git', ['-C', first, 'add', '--', 'app/logic.ts'])
   await page.locator('a[href="#/workspace"]').click()
@@ -286,7 +291,7 @@ test('selects project references with the keyboard and restores each project dra
   await editor.fill('Compare  with this')
   await editor.evaluate((node) => window.getSelection()?.collapse(node.firstChild!, 8))
   await page.keyboard.insertText('@logic')
-  await expect(menu.getByRole('option')).toHaveCount(2)
+  await expect(menu.locator('[data-mention-kind="file"]')).toHaveCount(2)
   await editor.press('ArrowDown')
   await expect(menu.locator('[data-mention-path="tools/logic.ts"]')).toHaveAttribute(
     'aria-selected',
@@ -326,6 +331,44 @@ test('selects project references with the keyboard and restores each project dra
   await alpha.getByTestId(/^workspace-new-project-session-/).click()
   await expect(chips).toHaveCount(1)
   await expect(editor).toHaveText('Compare @tools/logic.ts with this')
+
+  await editor.press('End')
+  await page.keyboard.insertText(' @Shared')
+  const histories = menu.locator('[data-mention-kind="session"]')
+  await expect(histories).toHaveCount(2)
+  await expect(histories.first()).toContainText('Shared history')
+  await editor.press('ArrowDown')
+  await expect(histories.nth(1)).toHaveAttribute('aria-selected', 'true')
+  await editor.press('Enter')
+  await expect(chips).toHaveCount(2)
+  await page.keyboard.insertText('@Shared')
+  await expect(histories).toHaveCount(2)
+  const retainedId = await histories.first().getAttribute('data-mention-session-id')
+  await editor.press('Enter')
+  await expect(chips).toHaveCount(3)
+  await editor.press('End')
+  const count = '@"Shared history" '.length
+  for (let index = 0; index < count; index++) await editor.press('ArrowLeft')
+  for (let index = 0; index < count; index++) await editor.press('Shift+ArrowLeft')
+  await editor.press('Backspace')
+  await expect(chips.filter({ hasText: 'Shared history' })).toHaveAttribute(
+    'data-mention-session-id',
+    retainedId!
+  )
+  await editor.press('Enter')
+  await expect(page.getByText('会话引用尚不可发送，请移除后再发送。')).toBeVisible()
+  await expect(chips).toHaveCount(2)
+  await projects
+    .getByTestId(/^workspace-project-group-/)
+    .filter({ hasText: 'beta' })
+    .getByTestId(/^workspace-new-project-session-/)
+    .click()
+  await expect(chips).toHaveCount(0)
+  await alpha.getByTestId(/^workspace-new-project-session-/).click()
+  await expect(chips).toHaveCount(2)
+  await chips.filter({ hasText: 'Shared history' }).getByRole('button').click()
+  await expect(chips).toHaveCount(1)
+  await expect(editor).not.toContainText('Shared history')
 })
 
 test('sends Skill, files and folders through Pi and preserves queued and failed references', async ({

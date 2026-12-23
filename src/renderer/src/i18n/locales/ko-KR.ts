@@ -1541,6 +1541,8 @@ export const koKR: MessageTree = {
     pasteSaveFailed: '붙여넣은 파일 저장에 실패했습니다',
     mentionProject: '파일 및 폴더',
     mentionSkills: '스킬',
+    mentionSessions: '작업 세션',
+    mentionSessionUnavailable: '세션 참조는 아직 전송할 수 없습니다. 참조를 제거한 후 전송하세요.',
     mentionRecent: '최근 사용',
     mentionGit: 'Git 변경 사항',
     mentionFile: '프로젝트 파일 참조',

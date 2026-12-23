@@ -1,4 +1,5 @@
-import { stat } from 'node:fs/promises'
+import { realpath, stat } from 'node:fs/promises'
+import path from 'node:path'
 import { BrowserWindow, Menu, dialog, type OpenDialogOptions } from 'electron'
 import { IPC_INVOKE } from '@shared/ipc/channels'
 import { CHATGPT_PROVIDER_PREFIX } from '@shared/providers/account-management'
@@ -60,6 +61,11 @@ import type { WorktreeService } from '../git/worktree-service'
 import { readSessionHeader, type SessionService } from '../sessions/session-service'
 import { ProjectMentionService } from '../workspace/project-mention-service'
 import { samePath } from '@shared/workspace/paths'
+import { isPathWithinRoots } from '@shared/workspace/path-security'
+import type {
+  ProjectMentionResult,
+  ProjectMentionSearch
+} from '@shared/workspace/project-reference'
 import type { SessionCleanupService } from '../sessions/session-cleanup-service'
 import type { SessionExportService } from '../sessions/session-export-service'
 import type { AgentRuntime } from '../agent/runtime'
@@ -125,10 +131,74 @@ export function registerWorkspaceIpc(
     const live = agent.getSessionCwd?.(sessionId)
     if (live) return live
     const file = await sessions.resolvePath(sessionId)
-    const cwd = file && (await readSessionHeader(file))?.cwd
+    const header = file && (await readSessionHeader(file))
+    const cwd = header && header.id === sessionId && header.cwd
     if (!cwd)
       throw new ValidationError('The working directory for this conversation is unavailable.')
     return cwd
+  }
+
+  async function searchSessionMentions(input: ProjectMentionSearch, root: string) {
+    const indexed = await sessions.list()
+    if (!indexed.length) return []
+    const { projectRoot } = await worktrees.resolveProject(root)
+    const historyRoot = sessions.sessionsRoot()
+    const realHistoryRoot = await realpath(historyRoot).catch(() => null)
+    if (
+      !path.isAbsolute(projectRoot) ||
+      !path.isAbsolute(historyRoot) ||
+      !realHistoryRoot ||
+      !samePath(projectRoot, await realpath(projectRoot).catch(() => ''))
+    )
+      return []
+    const results: ProjectMentionResult[] = []
+    const query = input.query.toLowerCase()
+    const candidates = indexed
+      .filter(
+        (entry) =>
+          entry.id !== input.sessionId &&
+          !entry.transient &&
+          entry.projectKey &&
+          entry.projectRoot &&
+          samePath(entry.projectRoot, projectRoot)
+      )
+      .sort((a, b) => b.modified.localeCompare(a.modified))
+    for (const entry of candidates) {
+      if (results.length === 12) break
+      const title = (
+        entry.name ||
+        (entry.messageCount ? entry.firstMessage : input.newSessionTitle) ||
+        'New session'
+      ).slice(0, 256)
+      if (
+        !title.toLowerCase().includes(query) ||
+        !path.isAbsolute(entry.path) ||
+        !isPathWithinRoots(entry.path, [historyRoot])
+      )
+        continue
+      try {
+        const candidateRoot = await mentions.projectRoot(entry.cwd)
+        if (
+          !samePath(entry.cwd, candidateRoot) ||
+          !samePath((await worktrees.resolveProject(candidateRoot)).projectRoot, projectRoot)
+        )
+          continue
+        const file = await realpath(entry.path)
+        if (!isPathWithinRoots(file, [realHistoryRoot]) || !(await stat(file)).isFile()) continue
+        const header = await readSessionHeader(file)
+        if (header?.id !== entry.id || !samePath(header.cwd, entry.cwd)) continue
+        results.push({
+          kind: 'session',
+          sessionId: entry.id,
+          title,
+          modified: entry.modified,
+          group: 'sessions'
+        })
+      } catch {
+        // Index entries can be removed or become unreadable between scans.
+      }
+    }
+    return results
   }
 
   ipcMain.handle(IPC_INVOKE.workspaceListProjects, () =>
@@ -256,7 +326,11 @@ export function registerWorkspaceIpc(
       ) {
         throw new ValidationError('The project search does not match the conversation.')
       }
-      return mentions.search(input, root)
+      const [files, history] = await Promise.all([
+        mentions.search(input, root),
+        input.kind ? [] : searchSessionMentions(input, root).catch(() => [])
+      ])
+      return [...files, ...history]
     })
   )
   ipcMain.handle(IPC_INVOKE.workspaceOpenTerminal, (_e, input: unknown) =>

@@ -1515,6 +1515,8 @@ export const zhCN: MessageTree = {
     pasteSaveFailed: '粘贴文件保存失败',
     mentionProject: '文件和文件夹',
     mentionSkills: '技能',
+    mentionSessions: '工作会话',
+    mentionSessionUnavailable: '会话引用尚不可发送，请移除后再发送。',
     mentionRecent: '最近使用',
     mentionGit: 'Git 变更',
     mentionFile: '引用项目文件',
