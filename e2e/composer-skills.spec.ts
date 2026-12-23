@@ -370,6 +370,17 @@ test('selects project references with the keyboard and restores each project dra
   await expect(chips).toHaveCount(1)
   await expect(editor).not.toContainText('Shared history')
 
+  async function expectPlainUndo(text: string) {
+    await editor.press('Escape')
+    await expect(chips).toHaveCount(0)
+    await editor.evaluate((node) => window.getSelection()?.selectAllChildren(node))
+    await editor.press('Backspace')
+    await expect(editor).toHaveText('')
+    expect(await editor.evaluate(() => document.execCommand('undo'))).toBe(true)
+    expect((await editor.textContent())!.replaceAll('\u00a0', ' ')).toBe(text)
+    await expect(chips).toHaveCount(0)
+  }
+
   await chips.getByRole('button').click()
   await editor.fill('@Shared')
   await expect(histories).toHaveCount(2)
@@ -384,14 +395,30 @@ test('selects project references with the keyboard and restores each project dra
   await chips.getByRole('button').click()
   await editor.evaluate((node) => window.getSelection()?.selectAllChildren(node))
   await page.keyboard.insertText(spelling)
-  await editor.press('Escape')
+  await expectPlainUndo(spelling)
+
+  await editor.fill('Compare  with this')
+  await editor.evaluate((node) => window.getSelection()?.collapse(node.firstChild!, 8))
+  await page.keyboard.insertText('@Shared')
+  await expect(histories).toHaveCount(2)
+  await editor.press('Enter')
+  await expect(chips).toHaveCount(1)
+  const beforePaste = (await editor.textContent())!
+  await editor.press('Home')
+  for (let index = 0; index < 'Compare '.length; index++) await editor.press('ArrowRight')
+  for (let index = 0; index < '@"Shared history"'.length; index++)
+    await editor.press('Shift+ArrowRight')
+  expect(await editor.evaluate(() => window.getSelection()?.toString())).toBe('@"Shared history"')
+  await editor.evaluate((node) => {
+    const data = new DataTransfer()
+    data.setData('text/plain', window.getSelection()!.toString())
+    node.dispatchEvent(
+      new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data })
+    )
+  })
   await expect(chips).toHaveCount(0)
-  await editor.evaluate((node) => window.getSelection()?.selectAllChildren(node))
-  await editor.press('Backspace')
-  await expect(editor).toHaveText('')
-  expect(await editor.evaluate(() => document.execCommand('undo'))).toBe(true)
-  await expect(editor).toContainText('Shared history')
-  await expect(chips).toHaveCount(0)
+  expect(await editor.textContent()).toBe(beforePaste)
+  await expectPlainUndo(beforePaste.replaceAll('\u00a0', ' '))
 })
 
 test('sends Skill, files and folders through Pi and preserves queued and failed references', async ({

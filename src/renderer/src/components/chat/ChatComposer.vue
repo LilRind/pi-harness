@@ -1104,6 +1104,11 @@ function replaceEditorSelection(text: string) {
     moveReferences(references?.items ?? [], selection.start, selection.end, text.length)
   )
   syncEditorText()
+  // Replacing a token with identical plain text can remove its binding without a DOM edit.
+  if (references?.items.length !== workspace.draftReferences?.items.length) {
+    clearReferenceHistory()
+    rememberUndoReferences()
+  }
   const cursor = selection.start + text.length
   setEditorSelection(cursor)
   updateSkillMention(workspace.draft, cursor)
