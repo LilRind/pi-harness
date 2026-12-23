@@ -25,8 +25,16 @@ export class SessionReferenceAccess {
     this.grant = undefined
   }
 
-  async prepare(ids: readonly string[] | undefined, busy: boolean) {
-    if (!ids?.length) return this.clear()
+  async prepare(
+    ids: readonly string[] | undefined,
+    busy: boolean,
+    streamingBehavior?: 'steer' | 'followUp'
+  ) {
+    if (!ids?.length) {
+      if (busy && this.grant && !streamingBehavior)
+        throw new AgentError('Agent is already processing')
+      return this.clear()
+    }
     if (busy || this.grant)
       throw new AgentError('Finish the current request before referencing sessions')
     if (!Array.isArray(ids) || ids.length > 16 || ids.some((id) => typeof id !== 'string' || !id))

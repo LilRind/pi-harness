@@ -135,6 +135,8 @@ describe('AgentRuntimeService', () => {
       }
     ])
     inner.getActiveToolNames = () => ['read_work_session']
+    inner.steer = vi.fn(async () => 'queued' as const)
+    inner.followUp = vi.fn(async () => 'queued' as const)
     const create = vi.fn(async (_options: { customTools: ToolDefinition[] }) => ({
       session: inner
     }))
@@ -177,7 +179,8 @@ describe('AgentRuntimeService', () => {
     const tool = tools.find((entry) => entry.name === 'read_work_session')!
     const read = (sessionId: string) =>
       tool.execute('call', { sessionId }, undefined, undefined, undefined as never)
-    for (const abort of [false, true]) {
+    let afterRejected: unknown
+    for (const ending of ['complete', 'steer', 'followUp', 'abort'] as const) {
       let finish!: () => void
       const pending = new Promise<void>((resolve) => {
         finish = resolve
@@ -189,12 +192,24 @@ describe('AgentRuntimeService', () => {
       await runtime.prompt(started.sessionId, 'reference only', { sessionReferenceIds: ['source'] })
       expect(JSON.stringify(await read('source'))).toContain('approved text')
       await expect(read('unselected')).rejects.toThrow('unavailable')
-      if (abort) await runtime.abort(started.sessionId)
+      if (ending === 'complete') {
+        vi.mocked(inner.prompt).mockRejectedValue(new Error('fixture native busy rejection'))
+        await expect(runtime.prompt(started.sessionId, 'ordinary busy')).rejects.toThrow()
+        expect(runtime.listRunning()).toContain(started.sessionId)
+        afterRejected = await read('source').catch((error) => ({ error: String(error) }))
+      } else if (ending === 'abort') await runtime.abort(started.sessionId)
+      else {
+        await runtime.prompt(started.sessionId, 'unreferenced queued input', {
+          streamingBehavior: ending
+        })
+        await expect(read('source')).rejects.toThrow('unavailable')
+      }
       finish()
       await pending
       await expect(read('source')).rejects.toThrow('unavailable')
     }
     await runtime.shutdownAll()
+    expect(JSON.stringify(afterRejected)).toContain('approved text')
   })
 
   it('requires a real tool call for explicit file-writing requests on compatible providers', async () => {

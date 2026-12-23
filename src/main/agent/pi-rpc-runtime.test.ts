@@ -1382,6 +1382,8 @@ describe('PiRpcRuntime no-progress watchdog', () => {
     vi.spyOn(PiRpcClient.prototype, 'request').mockImplementation(async (command) => {
       if (command.type === 'get_state')
         return { sessionId: SESSION_ID, sessionFile: path.join(config, 'session.jsonl') }
+      if (command.type === 'prompt' && command.message === 'ordinary busy')
+        throw new Error('fixture native busy rejection')
       if (command.type === 'prompt') return { disposition: 'started' }
       return null
     })
@@ -1463,17 +1465,27 @@ describe('PiRpcRuntime no-progress watchdog', () => {
     await expect(
       runtime.prompt(SESSION_ID, 'reference', { sessionReferenceIds: ['source'] })
     ).rejects.toThrow('disabled')
+    let afterRejected: unknown
     extension!.referenceEnabled = true
-    for (const event of ['agent_settled', 'abort']) {
+    for (const event of ['agent_settled', 'steer', 'followUp', 'abort'] as const) {
       await runtime.prompt(SESSION_ID, 'reference', { sessionReferenceIds: ['source'] })
       expect(JSON.stringify(await read('source'))).toContain('approved text')
       expect(await read('unselected')).toMatchObject({
         error: expect.stringContaining('unavailable')
       })
+      if (event === 'agent_settled') {
+        await expect(runtime.prompt(SESSION_ID, 'ordinary busy')).rejects.toThrow()
+        expect(runtime.listRunning()).toEqual([SESSION_ID])
+        afterRejected = await read('source')
+      } else if (event === 'steer' || event === 'followUp') {
+        await runtime.prompt(SESSION_ID, 'unreferenced queued input', { streamingBehavior: event })
+        expect(await read('source')).toMatchObject({ error: expect.any(String) })
+      }
       if (event === 'abort') await runtime.abort(SESSION_ID)
-      else piEmits({ type: event })
+      else piEmits({ type: 'agent_settled' })
       expect(await read('source')).toMatchObject({ error: expect.any(String) })
     }
+    expect(JSON.stringify(afterRejected)).toContain('approved text')
   })
 
   it('converges a busy session that stops making progress', async () => {

@@ -219,7 +219,8 @@ export class SessionService {
           fileId: `${fileStats.dev}:${fileStats.ino}`
         }
       }
-      const [target, source] = await Promise.all([resolve(targetId), resolve(sourceId)])
+      const target = await resolve(targetId)
+      const source = await resolve(sourceId)
       if (!samePath(cwd, target.cwd) || !samePath(source.project, target.project)) throw error
       if (
         authorized &&

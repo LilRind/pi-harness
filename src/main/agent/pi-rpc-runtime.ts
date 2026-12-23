@@ -608,7 +608,11 @@ export class PiRpcRuntime implements HarnessAdapter {
     this.broadcastRunning()
     let grant: Awaited<ReturnType<SessionReferenceAccess['prepare']>> = undefined
     try {
-      grant = await live.references.prepare(options.sessionReferenceIds, wasBusy)
+      grant = await live.references.prepare(
+        options.sessionReferenceIds,
+        wasBusy,
+        options.streamingBehavior
+      )
       await this.ensureSmartCompaction(live)
       grant?.activate()
       const result = await live.client.request({

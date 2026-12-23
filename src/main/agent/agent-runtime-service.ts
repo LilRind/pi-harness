@@ -377,7 +377,7 @@ export class AgentSessionWrapper {
           const streamingBehavior = command.streamingBehavior as 'steer' | 'followUp' | undefined
           let prompt: Promise<void>
           try {
-            grant = await this.references?.prepare(referenceIds, wasBusy)
+            grant = await this.references?.prepare(referenceIds, wasBusy, streamingBehavior)
             this.assertPromptActive(revision)
             grant?.activate()
             prompt = this.inner.prompt(String(command.message ?? ''), {

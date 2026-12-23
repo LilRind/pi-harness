@@ -22,12 +22,16 @@ it('reads only selected current-branch messages and revokes access even while a 
   const cwd = path.join(root, 'project')
   const other = path.join(root, 'other')
   await Promise.all([cwd, other, path.join(root, 'sessions')].map((dir) => fs.mkdir(dir)))
+  const dirs = [path.join(root, 'sessions')]
   const access = new FileAccessService()
   sessions = new SessionService(
     { peek: () => ({ manualConfigDir: root }) } as unknown as JsonStore<AppSettings>,
     new WorktreeService(access),
     access,
-    { list: () => SessionManager.listAll(path.join(root, 'sessions')), close: async () => {} }
+    {
+      list: async () => (await Promise.all(dirs.map((dir) => SessionManager.listAll(dir)))).flat(),
+      close: async () => {}
+    }
   )
   const timestamp = '2026-12-23T00:00:00Z'
   const row = (id: string, parentId: string | null, role: string, content: unknown) => ({
@@ -85,10 +89,8 @@ it('reads only selected current-branch messages and revokes access even while a 
   next?.activate()
   const source = path.join(root, 'sessions/source.jsonl')
   const duplicate = path.join(root, 'sessions/duplicate.jsonl')
-  await fs.writeFile(
-    duplicate,
-    (await fs.readFile(source, 'utf8')).replace('question', 'unselected')
-  )
+  const unselected = (await fs.readFile(source, 'utf8')).replace('question', 'unselected')
+  await fs.writeFile(duplicate, unselected)
   await expect(read('source')).rejects.toThrow('unavailable')
   expect((await sessions.list(true)).filter(({ id }) => id === 'source')).toHaveLength(2)
   await expect(read('source')).rejects.toThrow('unavailable')
@@ -118,13 +120,19 @@ it('reads only selected current-branch messages and revokes access even while a 
   await expect(read('source')).rejects.toThrow('unavailable')
   await fs.unlink(source)
   await fs.rename(backup, source)
-  await fs.writeFile(
-    duplicate,
-    (await fs.readFile(source, 'utf8')).replace('question', 'unselected')
-  )
+  await fs.writeFile(duplicate, unselected)
   await fs.unlink(source)
   expect((await sessions.list(true)).filter(({ id }) => id === 'source')).toHaveLength(1)
   await expect(read('source')).rejects.toThrow('unavailable')
-  await fs.unlink(duplicate)
+  await fs.rename(duplicate, path.join(other, 'escaped.jsonl'))
   await expect(read('source')).rejects.toThrow('unavailable')
+  selected?.release()
+  const redirect = path.join(root, 'sessions', 'redirect')
+  await fs.symlink(other, redirect, process.platform === 'win32' ? 'junction' : 'dir')
+  for (const dir of [other, redirect]) {
+    dirs[1] = dir
+    expect((await SessionManager.listAll(dir))[0]?.path).toBe(path.join(dir, 'escaped.jsonl'))
+    expect((await sessions.list(true)).filter(({ id }) => id === 'source')).toHaveLength(1)
+    await expect(scope.prepare(['source'], false)).rejects.toThrow('unavailable')
+  }
 })
