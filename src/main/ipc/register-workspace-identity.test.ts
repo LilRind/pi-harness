@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
@@ -310,6 +310,7 @@ it('returns only persisted readable sessions belonging to the project, distingui
     const other = path.join(base, 'other')
     const history = path.join(base, 'sessions')
     await Promise.all([cwd, worktree, other, history].map((dir) => mkdir(dir)))
+    await symlink(other, path.join(history, 'redirect'), 'junction')
     const candidates = [
       ['one', cwd, cwd],
       ['two', worktree, cwd],
@@ -319,15 +320,16 @@ it('returns only persisted readable sessions belonging to the project, distingui
       ['unknown', cwd, ''],
       ['stale-project', other, cwd],
       ['stale-id', cwd, cwd],
-      ['outside-log', cwd, cwd]
-    ].map(([id, dir, projectRoot], index) => ({
+      ['outside-log', cwd, cwd, base],
+      ['escaped-log', cwd, cwd, path.join(history, 'redirect')]
+    ].map(([id, dir, projectRoot, logRoot = history], index) => ({
       id,
       cwd: dir,
       projectRoot,
       projectKey: projectRoot,
       name: 'Shared title',
       modified: `2026-12-${20 + index}T00:00:00Z`,
-      path: path.join(id === 'outside-log' ? base : history, id + '.jsonl')
+      path: path.join(logRoot, id + '.jsonl')
     }))
     for (const { id, cwd, path } of candidates) {
       if (id === 'missing') continue
@@ -352,22 +354,17 @@ it('returns only persisted readable sessions belonging to the project, distingui
       } as unknown as WorkspaceServices
     )
     const search = handlers.get(IPC_INVOKE.workspaceSearchMentions)!
-    await expect(search(null, { cwd, sessionId: 'current', query: 'shared' })).resolves.toEqual({
-      ok: true,
-      data: [candidates[1], candidates[0]].map(({ id, name, modified }) => ({
-        kind: 'session',
-        sessionId: id,
-        title: name,
-        modified,
-        group: 'sessions'
-      }))
-    })
-    await expect(
-      search(null, { cwd: other, sessionId: 'current', query: 'shared' })
-    ).rejects.toThrow('does not match')
-    const draft = (await search(null, { cwd, query: 'shared' })) as {
-      data: { sessionId: string }[]
-    }
+    const request = { cwd, sessionId: 'current', query: 'shared' }
+    const data = [candidates[1], candidates[0]].map(({ id, name, modified }) => ({
+      kind: 'session',
+      sessionId: id,
+      title: name,
+      modified,
+      group: 'sessions'
+    }))
+    await expect(search(null, request)).resolves.toEqual({ ok: true, data })
+    await expect(search(null, { ...request, cwd: other })).rejects.toThrow('does not match')
+    const draft = (await search(null, { cwd, query: 'shared' })) as { data: typeof data }
     expect(draft.data.map(({ sessionId }) => sessionId)).toEqual(['current', 'two', 'one'])
   } finally {
     await rm(base, { recursive: true, force: true })
