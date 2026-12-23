@@ -7,39 +7,56 @@ import { expect, test } from './fixtures'
 
 const modelId = 'gpt-image-2-2026-04-21'
 
-test('downloads a reopened mislabeled WebP unchanged from the gallery, preview and editor', async ({
+test('downloads a reopened mislabeled WebP unchanged and preserves the unknown AVIF fallback', async ({
   page,
   electronApp,
   testUserData
 }) => {
   const bytes = fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'pet-frame.webp'))
+  const unknownBytes = Buffer.from('00000014667479706d6966310000000068656963', 'hex')
   await page.locator('a[href="#/images"]').click()
-  await page.evaluate(async (base64) => {
-    const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open('pi-harness-image-library', 1)
-      request.onupgradeneeded = () => request.result.createObjectStore('images', { keyPath: 'id' })
-      request.onsuccess = () => resolve(request.result)
-      request.onerror = () => reject(request.error)
-    })
-    try {
-      await new Promise<void>((resolve, reject) => {
-        const transaction = db.transaction('images', 'readwrite')
-        transaction.objectStore('images').put({
-          id: 'legacy-webp',
-          prompt: 'Legacy WebP',
-          modelId: 'fixture',
-          createdAt: 1,
-          image: new Blob([Uint8Array.from(atob(base64), (character) => character.charCodeAt(0))], {
-            type: 'application/octet-stream'
-          })
-        })
-        transaction.oncomplete = () => resolve()
-        transaction.onabort = () => reject(transaction.error)
+  await page.evaluate(
+    async ({ base64, unknownBase64 }) => {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open('pi-harness-image-library', 1)
+        request.onupgradeneeded = () =>
+          request.result.createObjectStore('images', { keyPath: 'id' })
+        request.onsuccess = () => resolve(request.result)
+        request.onerror = () => reject(request.error)
       })
-    } finally {
-      db.close()
-    }
-  }, bytes.toString('base64'))
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const transaction = db.transaction('images', 'readwrite')
+          transaction.objectStore('images').put({
+            id: 'legacy-webp',
+            prompt: 'Legacy WebP',
+            modelId: 'fixture',
+            createdAt: 1,
+            image: new Blob(
+              [Uint8Array.from(atob(base64), (character) => character.charCodeAt(0))],
+              {
+                type: 'application/octet-stream'
+              }
+            )
+          })
+          transaction.objectStore('images').put({
+            id: 'legacy-false-avif',
+            prompt: 'Unknown AVIF',
+            modelId: 'fixture',
+            createdAt: 2,
+            image: new Blob([Uint8Array.from(atob(unknownBase64), (c) => c.charCodeAt(0))], {
+              type: 'image/avif'
+            })
+          })
+          transaction.oncomplete = () => resolve()
+          transaction.onabort = () => reject(transaction.error)
+        })
+      } finally {
+        db.close()
+      }
+    },
+    { base64: bytes.toString('base64'), unknownBase64: unknownBytes.toString('base64') }
+  )
 
   await page.reload()
   await expect(page.getByTestId('startup-animation')).toHaveCount(0)
@@ -47,8 +64,13 @@ test('downloads a reopened mislabeled WebP unchanged from the gallery, preview a
   const card = page.getByTestId('studio-image').filter({ hasText: 'Legacy WebP' })
   await expect(card).toHaveCount(1)
 
-  async function checkDownload(button: Locator, source: string) {
-    const destination = path.join(testUserData, source + '.webp')
+  async function checkDownload(
+    button: Locator,
+    source: string,
+    filename = 'fixture-1.webp',
+    expected = bytes
+  ) {
+    const destination = path.join(testUserData, source + '-' + filename)
     await electronApp.evaluate(({ BrowserWindow }, target) => {
       const window = BrowserWindow.getAllWindows().find((candidate) => candidate.isVisible())!
       Reflect.deleteProperty(globalThis, 'studioImageDownload')
@@ -63,8 +85,8 @@ test('downloads a reopened mislabeled WebP unchanged from the gallery, preview a
     await button.click()
     await expect
       .poll(() => electronApp.evaluate(() => Reflect.get(globalThis, 'studioImageDownload')))
-      .toEqual({ filename: 'fixture-1.webp', state: 'completed' })
-    expect(fs.readFileSync(destination)).toEqual(bytes)
+      .toEqual({ filename, state: 'completed' })
+    expect(fs.readFileSync(destination)).toEqual(expected)
   }
 
   await checkDownload(card.locator('a[download]'), 'gallery')
@@ -73,7 +95,30 @@ test('downloads a reopened mislabeled WebP unchanged from the gallery, preview a
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('chat-image-preview')).toBeHidden()
   await card.getByTestId('studio-image-edit').click()
-  await checkDownload(page.locator('a[download]'), 'editor')
+  await expect(page).toHaveURL(/#\/images\/edit\/legacy-webp$/)
+  await checkDownload(page.locator('a.image-editor__link[download]'), 'editor')
+
+  await page.getByRole('button', { name: '返回图像' }).click()
+  await page.getByTestId('image-studio-library').click()
+  const unknown = page.getByTestId('studio-image').filter({ hasText: 'Unknown AVIF' })
+  await checkDownload(
+    unknown.locator('a[download]'),
+    'unknown-gallery',
+    'fixture-2.png',
+    unknownBytes
+  )
+  await unknown.getByRole('button', { name: '生成结果' }).click()
+  await expect(page.getByTestId('chat-image-download')).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('chat-image-preview')).toBeHidden()
+  await unknown.getByTestId('studio-image-edit').click()
+  await expect(page).toHaveURL(/#\/images\/edit\/legacy-false-avif$/)
+  await checkDownload(
+    page.locator('a.image-editor__link[download]'),
+    'unknown-editor',
+    'fixture-2.png',
+    unknownBytes
+  )
 })
 
 async function waitForTemplateArt(studio: Locator): Promise<void> {

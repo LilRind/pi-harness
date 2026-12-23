@@ -319,19 +319,23 @@ describe('ProviderService image models', () => {
   it.each([
     '00000014667479706d6966310000000068656963',
     '00000014667479706d6966316176696668656963',
-    '00000014667479706d696631000000006865696361766966'
-  ])('preserves the existing fallback for a generic ISO BMFF file without an AVIF brand (%s)', async (hex) => {
+    '00000014667479706d696631000000006865696361766966',
+    '6e6f7420616e20696d616765'
+  ])('preserves the existing MIME fallback for unrecognized image bytes (%s)', async (hex) => {
     const bytes = Buffer.from(hex, 'hex')
     const base64 = bytes.toString('base64')
     vi.stubGlobal('fetch', vi.fn()
       .mockResolvedValueOnce(Response.json({ data: [{ b64_json: base64 }] }))
       .mockResolvedValueOnce(Response.json({ data: [{ url: 'https://images.example.test/image' }] }))
       .mockResolvedValueOnce(new Response(bytes, { headers: { 'Content-Type': 'application/octet-stream; charset=binary' } }))
+      .mockResolvedValueOnce(Response.json({ data: [{ url: 'https://images.example.test/image' }] }))
+      .mockResolvedValueOnce(new Response(bytes, { headers: { 'Content-Type': 'image/avif; charset=binary' } }))
     )
     const service = imageService()
     const input = { providerKey: 'stepfun', modelId: 'step-image-edit-2', prompt: 'ink landscape' }
     await expect(service.invokeImageModel(input)).resolves.toMatchObject({ mimeType: 'image/png', base64 })
     await expect(service.invokeImageModel(input)).resolves.toMatchObject({ mimeType: 'application/octet-stream', base64 })
+    await expect(service.invokeImageModel(input)).resolves.toMatchObject({ mimeType: 'image/avif', base64 })
   })
 
   it('uses multipart image edits when a source image is supplied', async () => {

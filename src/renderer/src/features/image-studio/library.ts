@@ -6,6 +6,8 @@ export interface StudioImage {
   modelId: string
   createdAt: number
   image: Blob
+  /** Transient byte-signature evidence, excluded from the stored record. */
+  detectedMimeType?: string
   fallbackModelId?: string
   /** Where the image was made. Older records have no origin and came from the image page. */
   origin?: 'studio' | 'chat'
@@ -44,7 +46,7 @@ async function libraryRequest<T>(
 export const readImageLibrary = () =>
   libraryRequest<StudioImage[]>('readonly', (store) => store.getAll())
 
-export const writeStudioImage = (work: StudioImage) =>
+export const writeStudioImage = ({ detectedMimeType: _detectedMimeType, ...work }: StudioImage) =>
   libraryRequest('readwrite', (store) => store.put(work))
 
 export const removeStudioImage = (id: string) =>
@@ -69,9 +71,11 @@ export async function restoreStudioImageType(work: StudioImage): Promise<StudioI
   const headerSize = imageHeaderSize(bytes, image.size)
   if (headerSize > bytes.length) bytes = await readBytes(image.slice(0, headerSize))
   const mimeType = detectImageMimeType(bytes)
-  return mimeType && mimeType !== image.type
-    ? { ...work, image: image.slice(0, image.size, mimeType) }
-    : work
+  return {
+    ...work,
+    detectedMimeType: mimeType,
+    image: mimeType && mimeType !== image.type ? image.slice(0, image.size, mimeType) : image
+  }
 }
 
 export function createStudioImage(input: {
@@ -85,12 +89,14 @@ export function createStudioImage(input: {
 }): StudioImage {
   const id = crypto.randomUUID()
   const bytes = Uint8Array.from(atob(input.base64), (character) => character.charCodeAt(0))
+  const detectedMimeType = detectImageMimeType(bytes)
   return {
     id,
     prompt: input.prompt,
     modelId: input.modelId,
     createdAt: Date.now(),
-    image: new Blob([bytes], { type: detectImageMimeType(bytes) ?? input.mimeType }),
+    detectedMimeType,
+    image: new Blob([bytes], { type: detectedMimeType ?? input.mimeType }),
     ...(input.fallbackModelId ? { fallbackModelId: input.fallbackModelId } : {}),
     origin: input.origin,
     ...(input.parent
