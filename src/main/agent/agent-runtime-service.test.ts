@@ -149,7 +149,7 @@ describe('AgentRuntimeService', () => {
     )
     const sessions = {
       invalidate: vi.fn(),
-      validateReference: vi.fn(),
+      validateReference: vi.fn(async () => ({})),
       readReference: async () => ({ messages: ['approved text'] })
     } as unknown as SessionService
     const runtime = new AgentRuntimeService(sessions, {

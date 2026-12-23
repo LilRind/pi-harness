@@ -1409,7 +1409,7 @@ describe('PiRpcRuntime no-progress watchdog', () => {
       invalidate: () => {},
       resolvePath: async (id: string) => paths.get(id) ?? null,
       get: async () => ({ info: { cwd } }),
-      validateReference: async () => '',
+      validateReference: async () => ({}),
       readReference: async () => ({ messages: ['approved text'] })
     } as unknown as SessionService
     const runtimes = {

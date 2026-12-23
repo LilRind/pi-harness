@@ -27,6 +27,18 @@ import { userInputText } from '@shared/workspace/session-input'
 import { samePath } from '@shared/workspace/paths'
 import { isPathWithin } from '@shared/workspace/path-security'
 
+type ReferenceLocation = { file: string; cwd: string; project: string; fileId: string }
+export type SessionReferenceIdentity = { target: ReferenceLocation; source: ReferenceLocation }
+
+function sameReferenceLocation(a: ReferenceLocation, b: ReferenceLocation): boolean {
+  return (
+    samePath(a.file, b.file) &&
+    samePath(a.cwd, b.cwd) &&
+    samePath(a.project, b.project) &&
+    a.fileId === b.fileId
+  )
+}
+
 export class SessionService {
   private pathCache = new Map<string, string>()
   private pathToId = new Map<string, string>()
@@ -169,17 +181,27 @@ export class SessionService {
     return { ...detail, info: this.withTitle(info, context) }
   }
 
-  async validateReference(targetId: string, cwd: string, sourceId: string) {
+  async validateReference(
+    targetId: string,
+    cwd: string,
+    sourceId: string,
+    authorized?: SessionReferenceIdentity
+  ): Promise<SessionReferenceIdentity> {
     const error = new AgentError('Selected work session is unavailable')
     if (this.closed || targetId === sourceId) throw error
     try {
       const root = path.resolve(this.sessionsRoot())
       const realRoot = await realpath(root)
+      const indexed = await this.listPiSessions()
       const resolve = async (id: string) => {
-        const file = await this.requirePath(id)
+        const matches = indexed.filter((session) => session.id === id)
+        if (matches.length !== 1) throw error
+        const file = matches[0].path
         if (!path.isAbsolute(file) || !isPathWithin(file, root)) throw error
         const canonical = await realpath(file)
         if (!samePath(canonical, path.resolve(realRoot, path.relative(root, file)))) throw error
+        const fileStats = await stat(canonical, { bigint: true })
+        if (!fileStats.isFile()) throw error
         const header = await readSessionHeader(canonical)
         if (!header || header.id !== id || !path.isAbsolute(header.cwd)) throw error
         if (
@@ -190,11 +212,22 @@ export class SessionService {
         const project = (await this.worktrees.resolveProject(header.cwd, true)).projectRoot
         if (!project || !path.isAbsolute(project) || !samePath(project, await realpath(project)))
           throw error
-        return { file: canonical, cwd: header.cwd, project }
+        return {
+          file: canonical,
+          cwd: header.cwd,
+          project,
+          fileId: `${fileStats.dev}:${fileStats.ino}`
+        }
       }
       const [target, source] = await Promise.all([resolve(targetId), resolve(sourceId)])
       if (!samePath(cwd, target.cwd) || !samePath(source.project, target.project)) throw error
-      return source
+      if (
+        authorized &&
+        (!sameReferenceLocation(target, authorized.target) ||
+          !sameReferenceLocation(source, authorized.source))
+      )
+        throw error
+      return { target, source }
     } catch {
       throw error
     }
@@ -204,12 +237,22 @@ export class SessionService {
     targetId: string,
     cwd: string,
     sourceId: string,
+    authorized: SessionReferenceIdentity,
     getLeaf?: (id: string) => Promise<string | null | undefined>
   ) {
-    const source = await this.validateReference(targetId, cwd, sourceId)
+    const { source } = await this.validateReference(targetId, cwd, sourceId, authorized)
     const leaf = await getLeaf?.(sourceId)
     const sdk = await loadPiCodingAgent()
-    const parsed = sdk.parseSessionEntries(await readFile(source.file, 'utf8'))
+    const handle = await open(source.file, 'r')
+    let parsed: ReturnType<typeof sdk.parseSessionEntries>
+    try {
+      const fileStats = await handle.stat({ bigint: true })
+      if (`${fileStats.dev}:${fileStats.ino}` !== source.fileId)
+        throw new AgentError('Selected work session is unavailable')
+      parsed = sdk.parseSessionEntries(await handle.readFile('utf8'))
+    } finally {
+      await handle.close()
+    }
     const header = parsed[0]
     if (header?.type !== 'session' || header.id !== sourceId || !samePath(header.cwd, source.cwd))
       throw new AgentError('Selected work session is unavailable')
@@ -244,9 +287,7 @@ export class SessionService {
         break
       }
     }
-    const verified = await this.validateReference(targetId, cwd, sourceId)
-    if (!samePath(source.file, verified.file) || !samePath(source.cwd, verified.cwd))
-      throw new AgentError('Selected work session is unavailable')
+    await this.validateReference(targetId, cwd, sourceId, authorized)
     return { sessionId: sourceId, usage: 'Reference material only', messages, truncated }
   }
 
@@ -394,17 +435,20 @@ export class SessionService {
     return filePath
   }
 
-  private async loadAll(): Promise<SessionInfo[]> {
-    let piSessions: PiSessionInfoLike[]
+  private async listPiSessions(): Promise<PiSessionInfoLike[]> {
     try {
-      piSessions = await this.index.list()
+      return await this.index.list()
     } catch (error) {
       if (this.closed) throw error
       // The packaged worker can be unavailable; both readers use the same Native SDK.
       log.session.warn('Background session index unavailable, using Main reader:', error)
       const sdk = await loadPiCodingAgent()
-      piSessions = await sdk.SessionManager.listAll()
+      return sdk.SessionManager.listAll()
     }
+  }
+
+  private async loadAll(): Promise<SessionInfo[]> {
+    const piSessions = await this.listPiSessions()
     const pathToId = new Map(
       piSessions.map((session) => [sessionPathKey(session.path), session.id] as const)
     )

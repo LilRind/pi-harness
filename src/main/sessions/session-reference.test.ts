@@ -2,6 +2,7 @@ import { afterEach, expect, it } from 'vitest'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { SessionManager } from '@earendil-works/pi-coding-agent'
 import { SessionService } from './session-service'
 import { SessionReferenceAccess } from '../agent/session-reference-tool'
 import type { JsonStore } from '../services/storage'
@@ -26,7 +27,7 @@ it('reads only selected current-branch messages and revokes access even while a 
     { peek: () => ({ manualConfigDir: root }) } as unknown as JsonStore<AppSettings>,
     new WorktreeService(access),
     access,
-    { list: async () => [], close: async () => {} }
+    { list: () => SessionManager.listAll(path.join(root, 'sessions')), close: async () => {} }
   )
   const timestamp = '2026-12-23T00:00:00Z'
   const row = (id: string, parentId: string | null, role: string, content: unknown) => ({
@@ -82,6 +83,48 @@ it('reads only selected current-branch messages and revokes access even while a 
   await expect(reading).rejects.toThrow('unavailable')
   const next = await scope.prepare(['source'], false)
   next?.activate()
-  await fs.unlink(path.join(root, 'sessions/source.jsonl'))
+  const source = path.join(root, 'sessions/source.jsonl')
+  const duplicate = path.join(root, 'sessions/duplicate.jsonl')
+  await fs.writeFile(
+    duplicate,
+    (await fs.readFile(source, 'utf8')).replace('question', 'unselected')
+  )
+  await expect(read('source')).rejects.toThrow('unavailable')
+  expect((await sessions.list(true)).filter(({ id }) => id === 'source')).toHaveLength(2)
+  await expect(read('source')).rejects.toThrow('unavailable')
+  next?.release()
+  await expect(scope.prepare(['source'], false)).rejects.toThrow('unavailable')
+  await fs.unlink(duplicate)
+  const lateDuplicate = new SessionReferenceAccess(
+    sessions,
+    () => 'target',
+    cwd,
+    () => true,
+    async () => {
+      await fs.copyFile(source, duplicate)
+      return undefined
+    }
+  )
+  const lateGrant = await lateDuplicate.prepare(['source'], false)
+  lateGrant?.activate()
+  await expect(read('source', lateDuplicate)).rejects.toThrow('unavailable')
+  lateGrant?.release()
+  await fs.unlink(duplicate)
+  const selected = await scope.prepare(['source'], false)
+  selected?.activate()
+  const backup = source + '.bak'
+  await fs.rename(source, backup)
+  await fs.copyFile(backup, source)
+  await expect(read('source')).rejects.toThrow('unavailable')
+  await fs.unlink(source)
+  await fs.rename(backup, source)
+  await fs.writeFile(
+    duplicate,
+    (await fs.readFile(source, 'utf8')).replace('question', 'unselected')
+  )
+  await fs.unlink(source)
+  expect((await sessions.list(true)).filter(({ id }) => id === 'source')).toHaveLength(1)
+  await expect(read('source')).rejects.toThrow('unavailable')
+  await fs.unlink(duplicate)
   await expect(read('source')).rejects.toThrow('unavailable')
 })
