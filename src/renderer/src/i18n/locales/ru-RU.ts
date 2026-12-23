@@ -1548,6 +1548,8 @@ export const ruRU: MessageTree = {
     pasteSaveFailed: 'Не удалось сохранить вставленные файлы',
     mentionProject: 'Файлы и папки',
     mentionSkills: 'Навыки',
+    mentionSessions: 'Рабочие сеансы',
+    mentionSessionUnavailable: 'Ссылки на сеансы пока нельзя отправить. Удалите их перед отправкой.',
     mentionRecent: 'Недавние',
     mentionGit: 'Изменения Git',
     mentionFile: 'Сослаться на файл проекта',

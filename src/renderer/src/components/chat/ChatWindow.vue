@@ -318,7 +318,14 @@ function composeDraftRequest(
   literal: boolean
 ) {
   const text = workspace.draft.trim()
-  const references = imageModel ? undefined : workspace.draftReferences
+  const referenceDraft = workspace.draftReferences
+  const items = referenceDraft?.items.filter((item) => item.kind !== 'session')
+  if (items?.length !== referenceDraft?.items.length) {
+    toast.warning(t('workspace.mentionSessionUnavailable'))
+    return
+  }
+  const references =
+    !imageModel && referenceDraft && items ? { cwd: referenceDraft.cwd, items } : undefined
   const projectReferences = references && {
     cwd: references.cwd,
     items: [
@@ -374,11 +381,9 @@ function composeDraftRequest(
 function onQueue(mode?: AgentMode) {
   const sessionId = sessions.currentId
   if (!sessionId || pendingDrafts.value.has(sessionId)) return
-  const { runtimeText, displayText, images, projectReferences, references } = composeDraftRequest(
-    null,
-    mode,
-    false
-  )
+  const draft = composeDraftRequest(null, mode, false)
+  if (!draft) return
+  const { runtimeText, displayText, images, projectReferences, references } = draft
   if (!displayText && !images.length) return
   const selectedMode = normalizeAgentMode(mode)
   composerQueue.enqueue(
@@ -407,8 +412,9 @@ async function sendDraft(
   literal: boolean
 ) {
   const text = workspace.draft.trim()
-  const { skillInvocation, runtimeText, displayText, images, projectReferences } =
-    composeDraftRequest(imageModel, mode, literal)
+  const draft = composeDraftRequest(imageModel, mode, literal)
+  if (!draft) return
+  const { skillInvocation, runtimeText, displayText, images, projectReferences } = draft
   const draftKey = workspace.draftKey
   if (!displayText && !images.length) return
   stickToLatest()

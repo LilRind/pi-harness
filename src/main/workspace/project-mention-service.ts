@@ -6,7 +6,7 @@ import {
   formatProjectReferencePrompt,
   isProjectReferencePath,
   projectReferenceId,
-  type ProjectMentionResult,
+  type FileMentionResult,
   type ProjectMentionSearch,
   type ProjectReference
 } from '@shared/workspace/project-reference'
@@ -71,7 +71,7 @@ export class ProjectMentionService {
     return index.ready
   }
 
-  async search(input: ProjectMentionSearch, root: string): Promise<ProjectMentionResult[]> {
+  async search(input: ProjectMentionSearch, root: string): Promise<FileMentionResult[]> {
     const query = input.query.replaceAll('\\', '/').toLowerCase()
     const { entries, changed } = await this.getIndex(root)
     const recent = new Map(
@@ -92,10 +92,10 @@ export class ProjectMentionService {
           a.entry.path.length - b.entry.path.length ||
           a.entry.path.localeCompare(b.entry.path)
       )
-    const results: ProjectMentionResult[] = []
+    const results: FileMentionResult[] = []
     const seen = new Set<string>()
     const collect = async (
-      group: ProjectMentionResult['group'],
+      group: FileMentionResult['group'],
       limit: number,
       candidates: typeof ranked
     ) => {

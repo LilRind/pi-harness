@@ -1540,6 +1540,8 @@ export const jaJP: MessageTree = {
     pasteSaveFailed: '貼り付けファイルの保存に失敗しました',
     mentionProject: 'ファイルとフォルダー',
     mentionSkills: 'スキル',
+    mentionSessions: '作業セッション',
+    mentionSessionUnavailable: 'セッション参照はまだ送信できません。削除してから送信してください。',
     mentionRecent: '最近使用した項目',
     mentionGit: 'Git の変更',
     mentionFile: 'プロジェクトのファイルを参照',

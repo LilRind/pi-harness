@@ -5,20 +5,34 @@ export interface ProjectReference {
   path: string
 }
 
+export interface SessionReference {
+  kind: 'session'
+  sessionId: string
+  title: string
+}
+
+export type ComposerReference = ProjectReference | SessionReference
+
 export interface ProjectMentionSearch {
   cwd: string
   sessionId?: string
   query: string
   kind?: ProjectReference['kind']
   recent?: ProjectReference[]
+  newSessionTitle?: string
 }
 
-export interface ProjectMentionResult extends ProjectReference {
+export interface FileMentionResult extends ProjectReference {
   group: 'project' | 'recent' | 'git'
 }
 
-export function projectReferenceId(reference: ProjectReference): string {
-  return `${reference.kind}:${reference.path}`
+export type ProjectMentionResult =
+  FileMentionResult | (SessionReference & { group: 'sessions'; modified: string })
+
+export function projectReferenceId(reference: ComposerReference): string {
+  return reference.kind === 'session'
+    ? `session:${reference.sessionId}`
+    : `${reference.kind}:${reference.path}`
 }
 
 export function isProjectReferencePath(value: string): boolean {
@@ -32,7 +46,8 @@ export function isProjectReferencePath(value: string): boolean {
   )
 }
 
-export function projectReferenceToken(reference: ProjectReference): string {
+export function projectReferenceToken(reference: ComposerReference): string {
+  if (reference.kind === 'session') return '@' + JSON.stringify(reference.title)
   const path = reference.path + (reference.kind === 'directory' ? '/' : '')
   return '@' + (/[\s@"'`]/u.test(path) ? JSON.stringify(path) : path)
 }
