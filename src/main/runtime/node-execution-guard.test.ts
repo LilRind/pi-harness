@@ -63,10 +63,11 @@ it('honors a disabled global server in a trusted project and checks both states 
   await expect(assertMcpNodeExecution(f.provider, f.agent, f.cwd, false)).rejects.toThrow()
   await expect(assertMcpNodeExecution(f.provider, f.agent, f.cwd)).rejects.toThrow()
 })
-it('checks project-only Node servers without treating an untrusted project as enabled', async () => {
+it('checks project-only Node servers for trusted and unresolved RPC trust states', async () => {
   const f = await fixture({}, { ordinary: { command: 'node' } })
   await expect(assertMcpNodeExecution(f.provider, f.agent, f.cwd, false)).resolves.toBeUndefined()
   await expect(assertMcpNodeExecution(f.provider, f.agent, f.cwd, true)).rejects.toThrow()
+  await expect(assertMcpNodeExecution(f.provider, f.agent, f.cwd)).rejects.toThrow('security fixes')
 })
 it('checks the actual inherited SDK Node as well as a safe selected Node', async () => {
   const f = await fixture({ ordinary: { command: 'node' } })
