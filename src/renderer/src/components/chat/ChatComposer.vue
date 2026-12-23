@@ -106,6 +106,7 @@ import {
   moveReferences,
   referenceEnd,
   rememberProjectMention,
+  textEdit,
   type ActiveMention,
   type DraftProjectReference
 } from './composer-mention'
@@ -179,7 +180,8 @@ const imageModelValue = ref<string | null>(null)
 const skillMention = ref<ActiveMention | null>(null)
 const mentionFilter = ref<MentionFilter>()
 type ReferenceDraft = typeof workspace.draftReferences
-const referenceUndo: { text: string; references: ReferenceDraft }[] = []
+const referenceUndo: (ReturnType<typeof textEdit> & { references: ReferenceDraft })[] = []
+let referenceUndoText: string | undefined
 let referenceUndoIndex = -1
 let editingReference = false
 
@@ -1127,7 +1129,7 @@ function onComposerInput(event?: Event) {
   const start = (editorSelection()?.start ?? -1) - inserted
   const end = start + previous.length - key.length + inserted
   const direction = inputType === 'historyUndo' ? -1 : inputType === 'historyRedo' ? 1 : 0
-  if (referenceUndo[referenceUndoIndex]?.text !== previous) {
+  if (referenceUndoText !== previous) {
     clearReferenceHistory()
     rememberUndoReferences()
   }
@@ -1228,34 +1230,36 @@ function removeSelectedSkill() {
 function clearReferenceHistory() {
   referenceUndo.length = 0
   referenceUndoIndex = -1
+  referenceUndoText = undefined
 }
 
 function rememberUndoReferences() {
   referenceUndo.splice(referenceUndoIndex + 1)
+  const text = workspace.draft.replaceAll('\u00a0', ' ')
   referenceUndo.push({
-    text: workspace.draft.replaceAll('\u00a0', ' '),
+    ...textEdit(referenceUndoText ?? '', text),
     references: workspace.draftReferences
   })
-  if (referenceUndo.length > 64) referenceUndo.shift()
+  referenceUndoText = text
   referenceUndoIndex = referenceUndo.length - 1
 }
 
 function restoreUndoReferences(text: string, key: string, direction: -1 | 1) {
-  // Chromium may group typed characters into one undo. Find the nearest
-  // matching edit in that direction, including edits with no references.
+  // Replay compact edits because Chromium can group many inputs into one undo.
+  let candidate = referenceUndoText ?? ''
   for (
     let index = referenceUndoIndex + direction;
     index >= 0 && index < referenceUndo.length;
     index += direction
   ) {
-    const snapshot = referenceUndo[index]
-    if (snapshot.text !== key) continue
+    const { start, removed, inserted } = referenceUndo[direction === 1 ? index : index + 1]
+    const [before, after] = direction === 1 ? [removed, inserted] : [inserted, removed]
+    candidate = candidate.slice(0, start) + after + candidate.slice(start + before.length)
+    if (candidate !== key) continue
+    const { references } = referenceUndo[index]
     referenceUndoIndex = index
-    workspace.setReferenceDraft(
-      text,
-      snapshot.references?.cwd ?? null,
-      snapshot.references?.items ?? []
-    )
+    referenceUndoText = key
+    workspace.setReferenceDraft(text, references?.cwd ?? null, references?.items ?? [])
     return
   }
   workspace.setReferenceDraft(text, null, [])
@@ -1275,7 +1279,7 @@ function editReferenceText(
   const references = moveReferences(before?.items ?? [], start, end, insertion.length)
   if (picked) references.push(picked)
   const next = text.slice(0, start) + insertion + text.slice(end)
-  if (referenceUndo[referenceUndoIndex]?.text !== text.replaceAll('\u00a0', ' ')) {
+  if (referenceUndoText !== text.replaceAll('\u00a0', ' ')) {
     clearReferenceHistory()
     rememberUndoReferences()
   }

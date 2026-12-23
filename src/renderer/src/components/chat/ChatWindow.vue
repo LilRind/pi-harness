@@ -318,24 +318,25 @@ function composeDraftRequest(
   literal: boolean
 ) {
   const text = workspace.draft.trim()
-  const items = workspace.draftReferences?.items.filter((item) => item.kind !== 'session')
-  if (items && items.length !== workspace.draftReferences?.items.length) {
+  const referenceDraft = workspace.draftReferences
+  const items = referenceDraft?.items.filter((item) => item.kind !== 'session')
+  if (items?.length !== referenceDraft?.items.length) {
     toast.warning(t('workspace.mentionSessionUnavailable'))
     return
   }
-  const references = imageModel ? undefined : workspace.draftReferences
-  const projectReferences = references &&
-    items && {
-      cwd: references.cwd,
-      items: [
-        ...new Map(
-          items.map(({ kind, path }) => {
-            const item = { kind, path }
-            return [projectReferenceId(item), item]
-          })
-        ).values()
-      ]
-    }
+  const references =
+    !imageModel && referenceDraft && items ? { cwd: referenceDraft.cwd, items } : undefined
+  const projectReferences = references && {
+    cwd: references.cwd,
+    items: [
+      ...new Map(
+        references.items.map(({ kind, path }) => {
+          const item = { kind, path }
+          return [projectReferenceId(item), item]
+        })
+      ).values()
+    ]
+  }
   const leadingSpace = workspace.draft.length - workspace.draft.trimStart().length
   const referenceRanges = references?.items.map((item) => ({
     start: item.start - leadingSpace,

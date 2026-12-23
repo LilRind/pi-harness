@@ -63,6 +63,14 @@ export function reconcileReferences(
   next: string
 ): DraftProjectReference[] {
   if (!references.length || previous === next) return [...references]
+  const { start, removed, inserted } = textEdit(previous, next)
+  return referencesInText(
+    moveReferences(references, start, start + removed.length, inserted.length),
+    next
+  )
+}
+
+export function textEdit(previous: string, next: string) {
   let start = 0
   while (start < previous.length && start < next.length && previous[start] === next[start]) start++
   let oldEnd = previous.length
@@ -71,7 +79,7 @@ export function reconcileReferences(
     oldEnd--
     newEnd--
   }
-  return referencesInText(moveReferences(references, start, oldEnd, newEnd - start), next)
+  return { start, removed: previous.slice(start, oldEnd), inserted: next.slice(start, newEnd) }
 }
 
 export function referencesInText(
