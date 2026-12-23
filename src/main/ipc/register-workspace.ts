@@ -127,11 +127,32 @@ export function registerWorkspaceIpc(
   } = services
 
   const mentions = new ProjectMentionService(access, git)
+  async function historyHeader(file: string | null, root: string, realRoot: string | null) {
+    if (
+      !file ||
+      !realRoot ||
+      !path.isAbsolute(root) ||
+      !path.isAbsolute(file) ||
+      !isPathWithinRoots(file, [root])
+    )
+      return null
+    try {
+      const resolved = await realpath(file)
+      if (!isPathWithinRoots(resolved, [realRoot]) || !(await stat(resolved)).isFile()) return null
+      return await readSessionHeader(resolved)
+    } catch {
+      return null
+    }
+  }
   async function sessionCwd(sessionId: string): Promise<string> {
     const live = agent.getSessionCwd?.(sessionId)
     if (live) return live
-    const file = await sessions.resolvePath(sessionId)
-    const header = file && (await readSessionHeader(file))
+    const root = sessions.sessionsRoot()
+    const header = await historyHeader(
+      await sessions.resolvePath(sessionId),
+      root,
+      await realpath(root).catch(() => null)
+    )
     const cwd = header && header.id === sessionId && header.cwd
     if (!cwd)
       throw new ValidationError('The working directory for this conversation is unavailable.')
@@ -153,11 +174,17 @@ export function registerWorkspaceIpc(
       return []
     const results: ProjectMentionResult[] = []
     const query = input.query.toLowerCase()
+    const counts = new Map<string, number>()
+    for (const entry of indexed) {
+      if (!entry.transient) counts.set(entry.id, (counts.get(entry.id) ?? 0) + 1)
+    }
     const candidates = indexed
       .filter(
         (entry) =>
           entry.id !== input.sessionId &&
           !entry.transient &&
+          counts.get(entry.id) === 1 &&
+          sessionIdSchema.safeParse(entry.id).success &&
           entry.projectKey &&
           entry.projectRoot &&
           samePath(entry.projectRoot, projectRoot)
@@ -170,12 +197,7 @@ export function registerWorkspaceIpc(
         (entry.messageCount ? entry.firstMessage : input.newSessionTitle) ||
         'New session'
       ).slice(0, 256)
-      if (
-        !title.toLowerCase().includes(query) ||
-        !path.isAbsolute(entry.path) ||
-        !isPathWithinRoots(entry.path, [historyRoot])
-      )
-        continue
+      if (!title.toLowerCase().includes(query)) continue
       try {
         const candidateRoot = await mentions.projectRoot(entry.cwd)
         if (
@@ -183,9 +205,7 @@ export function registerWorkspaceIpc(
           !samePath((await worktrees.resolveProject(candidateRoot)).projectRoot, projectRoot)
         )
           continue
-        const file = await realpath(entry.path)
-        if (!isPathWithinRoots(file, [realHistoryRoot]) || !(await stat(file)).isFile()) continue
-        const header = await readSessionHeader(file)
+        const header = await historyHeader(entry.path, historyRoot, realHistoryRoot)
         if (header?.id !== entry.id || !samePath(header.cwd, entry.cwd)) continue
         results.push({
           kind: 'session',

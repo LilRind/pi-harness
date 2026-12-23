@@ -179,8 +179,9 @@ const imageModelValue = ref<string | null>(null)
 const skillMention = ref<ActiveMention | null>(null)
 const mentionFilter = ref<MentionFilter>()
 type ReferenceDraft = typeof workspace.draftReferences
-const referenceUndo = new Map<string, NonNullable<ReferenceDraft>>()
-const sameTextReferenceEdits = new Map<string, { states: ReferenceDraft[]; index: number }>()
+const referenceUndo: { text: string; references: ReferenceDraft }[] = []
+let referenceUndoIndex = -1
+let editingReference = false
 
 const skillMenuStyle = ref<Record<string, string>>({})
 const slashQuery = ref<string | null>(null)
@@ -1018,8 +1019,7 @@ function syncEditorText() {
     return
   if (element.textContent !== draft) {
     element.textContent = draft
-    referenceUndo.clear()
-    sameTextReferenceEdits.clear()
+    clearReferenceHistory()
   }
   appliedDraft = draft
 }
@@ -1110,7 +1110,7 @@ function replaceEditorSelection(text: string) {
 }
 
 function onComposerInput(event?: Event) {
-  if (inputLocked.value) return
+  if (inputLocked.value || editingReference) return
   historyCursor = null
   unknownSlash.value = false
   const text = editorTextValue()
@@ -1122,15 +1122,11 @@ function onComposerInput(event?: Event) {
   const start = (editorSelection()?.start ?? -1) - inserted
   const end = start + previous.length - key.length + inserted
   const direction = inputType === 'historyUndo' ? -1 : inputType === 'historyRedo' ? 1 : 0
-  const sameText = direction && key === previous ? sameTextReferenceEdits.get(key) : undefined
-  const nextIndex = sameText ? sameText.index + direction : -1
-  const undo = direction ? referenceUndo.get(key) : undefined
-  rememberUndoReferences()
-  if (sameText && nextIndex >= 0 && nextIndex < sameText.states.length) {
-    sameText.index = nextIndex
-    const snapshot = sameText.states[nextIndex]
-    workspace.setReferenceDraft(text, snapshot?.cwd ?? null, snapshot?.items ?? [])
-  } else if (undo) workspace.setReferenceDraft(text, undo.cwd, undo.items)
+  if (referenceUndo[referenceUndoIndex]?.text !== previous) {
+    clearReferenceHistory()
+    rememberUndoReferences()
+  }
+  if (direction) restoreUndoReferences(text, key, direction)
   else if (
     workspace.draftReferences &&
     start >= 0 &&
@@ -1142,6 +1138,7 @@ function onComposerInput(event?: Event) {
     const { cwd, items } = workspace.draftReferences
     workspace.setReferenceDraft(text, cwd, moveReferences(items, start, end, inserted))
   } else workspace.draft = text
+  if (!direction) rememberUndoReferences()
   if (event instanceof InputEvent && event.isComposing) {
     skillMention.value = null
     slashQuery.value = null
@@ -1223,11 +1220,42 @@ function removeSelectedSkill() {
   })
 }
 
+function clearReferenceHistory() {
+  referenceUndo.length = 0
+  referenceUndoIndex = -1
+}
+
 function rememberUndoReferences() {
-  const snapshot = workspace.draftReferences
-  if (!snapshot) return
-  if (referenceUndo.size >= 32) referenceUndo.delete(referenceUndo.keys().next().value!)
-  referenceUndo.set(workspace.draft.replaceAll('\u00a0', ' '), snapshot)
+  referenceUndo.splice(referenceUndoIndex + 1)
+  referenceUndo.push({
+    text: workspace.draft.replaceAll('\u00a0', ' '),
+    references: workspace.draftReferences
+  })
+  if (referenceUndo.length > 64) referenceUndo.shift()
+  referenceUndoIndex = referenceUndo.length - 1
+}
+
+function restoreUndoReferences(text: string, key: string, direction: -1 | 1) {
+  // Chromium may group typed characters into one undo. Find the nearest
+  // matching edit in that direction, including edits with no references.
+  for (
+    let index = referenceUndoIndex + direction;
+    index >= 0 && index < referenceUndo.length;
+    index += direction
+  ) {
+    const snapshot = referenceUndo[index]
+    if (snapshot.text !== key) continue
+    referenceUndoIndex = index
+    workspace.setReferenceDraft(
+      text,
+      snapshot.references?.cwd ?? null,
+      snapshot.references?.items ?? []
+    )
+    return
+  }
+  workspace.setReferenceDraft(text, null, [])
+  clearReferenceHistory()
+  rememberUndoReferences()
 }
 
 function editReferenceText(
@@ -1242,24 +1270,22 @@ function editReferenceText(
   const references = moveReferences(before?.items ?? [], start, end, insertion.length)
   if (picked) references.push(picked)
   const next = text.slice(0, start) + insertion + text.slice(end)
-  rememberUndoReferences()
+  if (referenceUndo[referenceUndoIndex]?.text !== text.replaceAll('\u00a0', ' ')) {
+    clearReferenceHistory()
+    rememberUndoReferences()
+  }
   editor.value?.focus({ preventScroll: true })
   setEditorSelection(start, end)
   // Chromium keeps the edit in the editor's native undo stack.
-  const changed = document.execCommand?.(insertion ? 'insertText' : 'delete', false, insertion)
-  workspace.setReferenceDraft(next, cwd, references)
-  // An exact completion can select a reference without changing its spelling.
-  // Chromium emits historyUndo/historyRedo for that edit with identical text.
-  if (changed && picked && next === text) {
-    const key = text.replaceAll('\u00a0', ' ')
-    const existing = sameTextReferenceEdits.get(key)
-    const states = existing ? existing.states.slice(0, existing.index + 1) : [before]
-    states.push(workspace.draftReferences)
-    if (sameTextReferenceEdits.size >= 32) {
-      sameTextReferenceEdits.delete(sameTextReferenceEdits.keys().next().value!)
+  editingReference = true
+  try {
+    if (!document.execCommand?.(insertion ? 'insertText' : 'delete', false, insertion)) {
+      clearReferenceHistory()
     }
-    sameTextReferenceEdits.set(key, { states, index: states.length - 1 })
+  } finally {
+    editingReference = false
   }
+  workspace.setReferenceDraft(next, cwd, references)
   // Chromium can render a trailing space as NBSP. Replacing the DOM here
   // would clear the native edit history even though the text is equivalent.
   if (editorTextValue().replaceAll('\u00a0', ' ') === next.replaceAll('\u00a0', ' ')) {
@@ -1867,8 +1893,7 @@ watch(
   () => workspace.draftKey,
   () => {
     historyCursor = null
-    referenceUndo.clear()
-    sameTextReferenceEdits.clear()
+    clearReferenceHistory()
     skillMention.value = null
     mentionFilter.value = undefined
     slashQuery.value = null

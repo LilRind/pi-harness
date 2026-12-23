@@ -311,6 +311,8 @@ it('returns only persisted readable sessions belonging to the project, distingui
     const history = path.join(base, 'sessions')
     await Promise.all([cwd, worktree, other, history].map((dir) => mkdir(dir)))
     await symlink(other, path.join(history, 'redirect'), 'junction')
+    await writeFile(path.join(cwd, 'keep.txt'), 'fixture')
+    const validId = 'a'.repeat(128)
     const candidates = [
       ['one', cwd, cwd],
       ['two', worktree, cwd],
@@ -321,15 +323,21 @@ it('returns only persisted readable sessions belonging to the project, distingui
       ['stale-project', other, cwd],
       ['stale-id', cwd, cwd],
       ['outside-log', cwd, cwd, base],
-      ['escaped-log', cwd, cwd, path.join(history, 'redirect')]
+      ['escaped-log', cwd, cwd, path.join(history, 'redirect')],
+      ['duplicate', cwd, cwd],
+      ['duplicate', worktree, cwd],
+      ['cross-duplicate', cwd, cwd],
+      ['cross-duplicate', other, other],
+      ['a'.repeat(129), cwd, cwd],
+      [validId, cwd, cwd]
     ].map(([id, dir, projectRoot, logRoot = history], index) => ({
       id,
       cwd: dir,
       projectRoot,
       projectKey: projectRoot,
       name: 'Shared title',
-      modified: `2026-12-${20 + index}T00:00:00Z`,
-      path: path.join(logRoot, id + '.jsonl')
+      modified: new Date(Date.UTC(2026, 11, 20 + index)).toISOString(),
+      path: path.join(logRoot, index + '-session.jsonl')
     }))
     for (const { id, cwd, path } of candidates) {
       if (id === 'missing') continue
@@ -344,10 +352,14 @@ it('returns only persisted readable sessions belonging to the project, distingui
       } as unknown as IpcHandleRegistrar,
       async (fn) => ({ ok: true, data: await fn() }),
       {
-        agent: { getSessionCwd: () => cwd },
+        agent: { getSessionCwd: (id: string) => (id === 'current' ? cwd : undefined) },
         access: { assertAllowed: realpath },
         git: { status: async () => null },
-        sessions: { list: async () => candidates, sessionsRoot: () => history },
+        sessions: {
+          list: async () => candidates,
+          sessionsRoot: () => history,
+          resolvePath: async (id: string) => candidates.find((entry) => entry.id === id)?.path
+        },
         worktrees: {
           resolveProject: async (dir: string) => ({ projectRoot: dir === worktree ? cwd : dir })
         }
@@ -355,17 +367,26 @@ it('returns only persisted readable sessions belonging to the project, distingui
     )
     const search = handlers.get(IPC_INVOKE.workspaceSearchMentions)!
     const request = { cwd, sessionId: 'current', query: 'shared' }
-    const data = [candidates[1], candidates[0]].map(({ id, name, modified }) => ({
-      kind: 'session',
-      sessionId: id,
-      title: name,
-      modified,
-      group: 'sessions'
-    }))
-    await expect(search(null, request)).resolves.toEqual({ ok: true, data })
+    const data = [candidates.at(-1)!, candidates[1], candidates[0]].map(
+      ({ id, name, modified }) => ({
+        kind: 'session',
+        sessionId: id,
+        title: name,
+        modified,
+        group: 'sessions'
+      })
+    )
+    await expect.soft(search(null, request)).resolves.toEqual({ ok: true, data })
     await expect(search(null, { ...request, cwd: other })).rejects.toThrow('does not match')
+    for (const sessionId of ['outside-log', 'escaped-log', 'stale-id', 'missing']) {
+      await expect.soft(search(null, { ...request, sessionId })).rejects.toThrow('unavailable')
+    }
+    await expect(search(null, { cwd, sessionId: 'one', query: 'keep' })).resolves.toEqual({
+      ok: true,
+      data: [{ kind: 'file', path: 'keep.txt', group: 'project' }]
+    })
     const draft = (await search(null, { cwd, query: 'shared' })) as { data: typeof data }
-    expect(draft.data.map(({ sessionId }) => sessionId)).toEqual(['current', 'two', 'one'])
+    expect(draft.data.map(({ sessionId }) => sessionId)).toEqual([validId, 'current', 'two', 'one'])
   } finally {
     await rm(base, { recursive: true, force: true })
   }
