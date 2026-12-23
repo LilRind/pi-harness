@@ -1,10 +1,10 @@
-import { open, readdir, readFile, stat, unlink, writeFile } from 'node:fs/promises'
+import { open, readdir, readFile, realpath, stat, unlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { AppSettings } from '@shared/ipc/api-types'
 import type { JsonStore } from '../services/storage'
 import { getPiConfigDir } from '../services/app-paths'
 import { log } from '../services/logger'
-import { NotFoundError } from '../services/errors'
+import { AgentError, NotFoundError } from '../services/errors'
 import type {
   AgentMessage,
   SessionContext,
@@ -24,6 +24,8 @@ import type { SessionTitleService } from './session-title-service'
 import { SessionIndexClient, type SessionIndex } from './session-index-client'
 import { atomicWriteText } from '../services/storage'
 import { userInputText } from '@shared/workspace/session-input'
+import { samePath } from '@shared/workspace/paths'
+import { isPathWithin } from '@shared/workspace/path-security'
 
 export class SessionService {
   private pathCache = new Map<string, string>()
@@ -165,6 +167,87 @@ export class SessionService {
     }
     this.titles?.observe(detail)
     return { ...detail, info: this.withTitle(info, context) }
+  }
+
+  async validateReference(targetId: string, cwd: string, sourceId: string) {
+    const error = new AgentError('Selected work session is unavailable')
+    if (this.closed || targetId === sourceId) throw error
+    try {
+      const root = path.resolve(this.sessionsRoot())
+      const realRoot = await realpath(root)
+      const resolve = async (id: string) => {
+        const file = await this.requirePath(id)
+        if (!path.isAbsolute(file) || !isPathWithin(file, root)) throw error
+        const canonical = await realpath(file)
+        if (!samePath(canonical, path.resolve(realRoot, path.relative(root, file)))) throw error
+        const header = await readSessionHeader(canonical)
+        if (!header || header.id !== id || !path.isAbsolute(header.cwd)) throw error
+        if (
+          !samePath(header.cwd, await realpath(header.cwd)) ||
+          !(await stat(header.cwd)).isDirectory()
+        )
+          throw error
+        const project = (await this.worktrees.resolveProject(header.cwd, true)).projectRoot
+        if (!project || !path.isAbsolute(project) || !samePath(project, await realpath(project)))
+          throw error
+        return { file: canonical, cwd: header.cwd, project }
+      }
+      const [target, source] = await Promise.all([resolve(targetId), resolve(sourceId)])
+      if (!samePath(cwd, target.cwd) || !samePath(source.project, target.project)) throw error
+      return source
+    } catch {
+      throw error
+    }
+  }
+
+  async readReference(
+    targetId: string,
+    cwd: string,
+    sourceId: string,
+    getLeaf?: (id: string) => Promise<string | null | undefined>
+  ) {
+    const source = await this.validateReference(targetId, cwd, sourceId)
+    const leaf = await getLeaf?.(sourceId)
+    const sdk = await loadPiCodingAgent()
+    const parsed = sdk.parseSessionEntries(await readFile(source.file, 'utf8'))
+    const header = parsed[0]
+    if (header?.type !== 'session' || header.id !== sourceId || !samePath(header.cwd, source.cwd))
+      throw new AgentError('Selected work session is unavailable')
+    sdk.migrateSessionEntries(parsed)
+    const entries = parsed.filter((entry) => entry.type !== 'session')
+    const byId = new Map(entries.map((entry) => [entry.id, entry]))
+    if (leaf && !byId.has(leaf)) throw new AgentError('Selected work session is unavailable')
+    const branch = sdk.buildContextEntries(
+      entries,
+      leaf === undefined ? entries.at(-1)?.id : leaf,
+      byId
+    )
+    const messages: { role: 'user' | 'assistant'; text: string }[] = []
+    let remaining = 12_000
+    let truncated = false
+    for (const entry of branch) {
+      if (entry.type !== 'message') continue
+      const { message } = entry
+      if (message.role !== 'user' && message.role !== 'assistant') continue
+      const text =
+        typeof message.content === 'string'
+          ? message.content
+          : message.content
+              .flatMap((block) => (block.type === 'text' ? [block.text] : []))
+              .join('\n')
+      if (!text) continue
+      const bounded = messages.length < 40 ? text.slice(0, remaining) : ''
+      if (bounded) messages.push({ role: message.role, text: bounded })
+      remaining -= bounded.length
+      if (bounded !== text) {
+        truncated = true
+        break
+      }
+    }
+    const verified = await this.validateReference(targetId, cwd, sourceId)
+    if (!samePath(source.file, verified.file) || !samePath(source.cwd, verified.cwd))
+      throw new AgentError('Selected work session is unavailable')
+    return { sessionId: sourceId, usage: 'Reference material only', messages, truncated }
   }
 
   async getFullHistory(sessionId: string): Promise<SessionDetail> {

@@ -1269,6 +1269,7 @@ export default function(pi: any) {
 
 /** Minimal desktop-extension peer: authenticates on the bridge socket and answers host calls. */
 class FakeDesktopExtension {
+  referenceEnabled = false
   private socket: net.Socket | null = null
   private buffer = ''
   private nextId = 0
@@ -1298,12 +1299,13 @@ class FakeDesktopExtension {
             id?: string
             method?: string
             data?: unknown
+            error?: string
           }
           if (message.type === 'response' && message.id) {
             const settle = this.pending.get(message.id)
             if (settle) {
               this.pending.delete(message.id)
-              settle(message.data)
+              settle(message.error ? { error: message.error } : message.data)
             }
           } else if (message.type === 'request' && message.id && message.method) {
             socket.write(
@@ -1319,6 +1321,7 @@ class FakeDesktopExtension {
     })
   }
   private answer(method: string): unknown {
+    if (method === 'tools') return [{ name: 'read_work_session', active: this.referenceEnabled }]
     if (method === 'snapshot')
       return {
         tools: [],
@@ -1405,7 +1408,9 @@ describe('PiRpcRuntime no-progress watchdog', () => {
       cachePath: (id: string, file: string) => paths.set(id, file),
       invalidate: () => {},
       resolvePath: async (id: string) => paths.get(id) ?? null,
-      get: async () => ({ info: { cwd } })
+      get: async () => ({ info: { cwd } }),
+      validateReference: async () => '',
+      readReference: async () => ({ messages: ['approved text'] })
     } as unknown as SessionService
     const runtimes = {
       resolve: async (kind: string) => ({ valid: true, executablePath: `fixture-${kind}.exe` }),
@@ -1449,6 +1454,27 @@ describe('PiRpcRuntime no-progress watchdog', () => {
     vi.useRealTimers()
     await until(() => failures().length > 0)
   }
+
+  it('authorizes a selected session only while the RPC prompt is active', async () => {
+    await startBusySession()
+    piEmits({ type: 'agent_settled' })
+    const read = (sessionId: string) =>
+      extension!.call('execute', { name: 'read_work_session', id: 'call', input: { sessionId } })
+    await expect(
+      runtime.prompt(SESSION_ID, 'reference', { sessionReferenceIds: ['source'] })
+    ).rejects.toThrow('disabled')
+    extension!.referenceEnabled = true
+    for (const event of ['agent_settled', 'abort']) {
+      await runtime.prompt(SESSION_ID, 'reference', { sessionReferenceIds: ['source'] })
+      expect(JSON.stringify(await read('source'))).toContain('approved text')
+      expect(await read('unselected')).toMatchObject({
+        error: expect.stringContaining('unavailable')
+      })
+      if (event === 'abort') await runtime.abort(SESSION_ID)
+      else piEmits({ type: event })
+      expect(await read('source')).toMatchObject({ error: expect.any(String) })
+    }
+  })
 
   it('converges a busy session that stops making progress', async () => {
     await startBusySession()

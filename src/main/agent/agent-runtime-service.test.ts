@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentSessionLike, PiSessionManagerLike } from './pi-sdk'
+import type { ToolDefinition } from '@earendil-works/pi-coding-agent'
 
 const loadPiCodingAgent = vi.hoisted(() => vi.fn())
 
@@ -121,7 +122,7 @@ describe('AgentRuntimeService', () => {
     await expect(runtime.start({ cwd: '/tmp/project' })).rejects.toThrow('shutting down')
   })
 
-  it('adds architecture retrieval through Native Pi custom tools without replacing its prompt', async () => {
+  it('registers native desktop tools and limits work session reads to the active prompt', async () => {
     const manager = createSessionManager()
     const inner = createAgentSession(manager)
     const customTools = vi.fn(async () => [
@@ -133,7 +134,10 @@ describe('AgentRuntimeService', () => {
         execute: async () => ({ content: [], details: {} })
       }
     ])
-    const create = vi.fn(async () => ({ session: inner }))
+    inner.getActiveToolNames = () => ['read_work_session']
+    const create = vi.fn(async (_options: { customTools: ToolDefinition[] }) => ({
+      session: inner
+    }))
     const services = vi.fn(async (_options: Record<string, unknown>) => ({}))
     loadPiCodingAgent.mockResolvedValue(
       fakeSdk({
@@ -143,11 +147,16 @@ describe('AgentRuntimeService', () => {
         getAgentDir: () => '/tmp/agent'
       })
     )
-    const runtime = new AgentRuntimeService({ invalidate: vi.fn() } as unknown as SessionService, {
+    const sessions = {
+      invalidate: vi.fn(),
+      validateReference: vi.fn(),
+      readReference: async () => ({ messages: ['approved text'] })
+    } as unknown as SessionService
+    const runtime = new AgentRuntimeService(sessions, {
       customTools,
       architectureHint: async () => 'Source-backed architecture is available.'
     })
-    await runtime.start({ cwd: '/tmp/project' })
+    const started = await runtime.start({ cwd: '/tmp/project' })
     expect(create).toHaveBeenCalledWith(
       expect.objectContaining({
         customTools: expect.arrayContaining([
@@ -164,6 +173,27 @@ describe('AgentRuntimeService', () => {
     expect(prompt[0]).toContain('Native project instructions')
     expect(prompt[0]).toContain('PI-HARNESS FILE INTEGRITY')
     expect(prompt[1]).toBe('Source-backed architecture is available.')
+    const tools = create.mock.calls[0][0].customTools
+    const tool = tools.find((entry) => entry.name === 'read_work_session')!
+    const read = (sessionId: string) =>
+      tool.execute('call', { sessionId }, undefined, undefined, undefined as never)
+    for (const abort of [false, true]) {
+      let finish!: () => void
+      const pending = new Promise<void>((resolve) => {
+        finish = resolve
+      })
+      vi.mocked(inner.prompt).mockImplementationOnce(async (_message, options) => {
+        options?.preflightResult?.('started')
+        await pending
+      })
+      await runtime.prompt(started.sessionId, 'reference only', { sessionReferenceIds: ['source'] })
+      expect(JSON.stringify(await read('source'))).toContain('approved text')
+      await expect(read('unselected')).rejects.toThrow('unavailable')
+      if (abort) await runtime.abort(started.sessionId)
+      finish()
+      await pending
+      await expect(read('source')).rejects.toThrow('unavailable')
+    }
     await runtime.shutdownAll()
   })
 
