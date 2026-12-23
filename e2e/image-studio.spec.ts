@@ -7,6 +7,75 @@ import { expect, test } from './fixtures'
 
 const modelId = 'gpt-image-2-2026-04-21'
 
+test('downloads a reopened mislabeled WebP unchanged from the gallery, preview and editor', async ({
+  page,
+  electronApp,
+  testUserData
+}) => {
+  const bytes = fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'pet-frame.webp'))
+  await page.locator('a[href="#/images"]').click()
+  await page.evaluate(async (base64) => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open('pi-harness-image-library', 1)
+      request.onupgradeneeded = () => request.result.createObjectStore('images', { keyPath: 'id' })
+      request.onsuccess = () => resolve(request.result)
+      request.onerror = () => reject(request.error)
+    })
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const transaction = db.transaction('images', 'readwrite')
+        transaction.objectStore('images').put({
+          id: 'legacy-webp',
+          prompt: 'Legacy WebP',
+          modelId: 'fixture',
+          createdAt: 1,
+          image: new Blob([Uint8Array.from(atob(base64), (character) => character.charCodeAt(0))], {
+            type: 'application/octet-stream'
+          })
+        })
+        transaction.oncomplete = () => resolve()
+        transaction.onabort = () => reject(transaction.error)
+      })
+    } finally {
+      db.close()
+    }
+  }, bytes.toString('base64'))
+
+  await page.reload()
+  await expect(page.getByTestId('startup-animation')).toHaveCount(0)
+  await page.getByTestId('image-studio-library').click()
+  const card = page.getByTestId('studio-image').filter({ hasText: 'Legacy WebP' })
+  await expect(card).toHaveCount(1)
+
+  async function checkDownload(button: Locator, source: string) {
+    const destination = path.join(testUserData, source + '.webp')
+    await electronApp.evaluate(({ BrowserWindow }, target) => {
+      const window = BrowserWindow.getAllWindows().find((candidate) => candidate.isVisible())!
+      Reflect.deleteProperty(globalThis, 'studioImageDownload')
+      window.webContents.session.once('will-download', (_event, item) => {
+        const filename = item.getFilename()
+        item.setSavePath(target)
+        item.once('done', (_event, state) => {
+          Reflect.set(globalThis, 'studioImageDownload', { filename, state })
+        })
+      })
+    }, destination)
+    await button.click()
+    await expect
+      .poll(() => electronApp.evaluate(() => Reflect.get(globalThis, 'studioImageDownload')))
+      .toEqual({ filename: 'fixture-1.webp', state: 'completed' })
+    expect(fs.readFileSync(destination)).toEqual(bytes)
+  }
+
+  await checkDownload(card.locator('a[download]'), 'gallery')
+  await card.getByRole('button', { name: '生成结果' }).click()
+  await checkDownload(page.getByTestId('chat-image-download'), 'preview')
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('chat-image-preview')).toBeHidden()
+  await card.getByTestId('studio-image-edit').click()
+  await checkDownload(page.locator('a[download]'), 'editor')
+})
+
 async function waitForTemplateArt(studio: Locator): Promise<void> {
   const templates = studio.getByTestId(/^image-template-/)
   await expect(templates).toHaveCount(8)
