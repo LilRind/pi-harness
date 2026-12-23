@@ -297,7 +297,7 @@ describe('ProviderService image models', () => {
   it.each([
     ['89504e470d0a1a0a', 'image/png'],
     ['ffd8ffe0', 'image/jpeg'],
-    ['524946460400000057454250', 'image/webp'],
+    ['52494646080000005745425056503820', 'image/webp'],
     ['474946383961', 'image/gif'],
     ['00000018667479706d696631000000006d69663161766966', 'image/avif'],
     ['000000146674797061766966000000006d696631', 'image/avif'],
@@ -320,6 +320,8 @@ describe('ProviderService image models', () => {
     '00000014667479706d6966310000000068656963',
     '00000014667479706d6966316176696668656963',
     '00000014667479706d696631000000006865696361766966',
+    'ffd80041',
+    '524946460400000057454250',
     '6e6f7420616e20696d616765'
   ])('preserves the existing MIME fallback for unrecognized image bytes (%s)', async (hex) => {
     const bytes = Buffer.from(hex, 'hex')

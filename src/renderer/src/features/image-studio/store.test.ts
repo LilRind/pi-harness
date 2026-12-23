@@ -35,13 +35,15 @@ describe('image generation and version navigation', () => {
   it.each([
     ['iVBORw0KGgo=', 'image/png', 'image/png', 'png'],
     ['/9j/4A==', 'image/avif', 'image/jpeg', 'jpg'],
-    ['UklGRgQAAABXRUJQ', 'image/avif', 'image/webp', 'webp'],
+    ['UklGRggAAABXRUJQVlA4IA==', 'image/avif', 'image/webp', 'webp'],
     ['R0lGODlh', 'image/avif', 'image/gif', 'gif'],
     ['AAAAFGZ0eXBhdmlmAAAAAG1pZjE=', 'image/png', 'image/avif', 'avif'],
     ['AAAAFGZ0eXBtaWYxAAAAAGhlaWM=', 'image/avif', 'image/avif', 'png'],
     ['bm90IGFuIGltYWdl', 'image/avif', 'image/avif', 'png'],
     ['AAAAFGZ0eXBtaWYxAAAAAGhlaWM=', 'image/png', 'image/png', 'png'],
-    ['bm90IGFuIGltYWdl', 'image/png', 'image/png', 'png']
+    ['bm90IGFuIGltYWdl', 'image/png', 'image/png', 'png'],
+    ['/9gAQQ==', 'application/octet-stream', 'application/octet-stream', 'png'],
+    ['UklGRgQAAABXRUJQ', 'application/octet-stream', 'application/octet-stream', 'png']
   ])(
     'stores image bytes with the matching MIME and name (%s)',
     async (base64, declared, mimeType, extension) => {
@@ -59,10 +61,12 @@ describe('image generation and version navigation', () => {
   )
 
   it.each([
-    ['UklGRgQAAABXRUJQ', 'image/png', 'image/webp', 'webp'],
+    ['UklGRggAAABXRUJQVlA4IA==', 'image/png', 'image/webp', 'webp'],
     ['AAAAHGZ0eXBtaWYxAAAAAG1pZjFtaWFmYXZpZg==', 'image/png', 'image/avif', 'avif'],
     ['AAAAFGZ0eXBtaWYxAAAAAGhlaWM=', 'image/avif', 'image/avif', 'png'],
-    ['bm90IGFuIGltYWdl', 'image/avif', 'image/avif', 'png']
+    ['bm90IGFuIGltYWdl', 'image/avif', 'image/avif', 'png'],
+    ['/9gAQQ==', 'application/octet-stream', 'application/octet-stream', 'png'],
+    ['UklGRgQAAABXRUJQ', 'application/octet-stream', 'application/octet-stream', 'png']
   ])(
     'reopens an incorrectly typed old work without rewriting its original record (%s)',
     async (base64, declared, mimeType, extension) => {
