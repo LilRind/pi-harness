@@ -24,10 +24,8 @@ export class SessionReferenceAccess {
 
   async queue<T>(message: string, send: () => Promise<T>): Promise<T> {
     const grant = this.grant
-    if (!grant?.active) {
-      this.clear()
-      return send()
-    }
+    if (!grant) return send()
+    if (!grant.active) throw new AgentError('Agent is already processing')
     grant.active = false
     try {
       return await send()

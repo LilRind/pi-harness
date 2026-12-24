@@ -250,11 +250,28 @@ describe('AgentRuntimeService', () => {
             images: [{}]
           })
         ).rejects.toThrow('image')
-        vi.mocked(inner[ending]).mockImplementationOnce(nativeQueue[ending].bind(nativeQueue))
-        await expect(
+        const queue = vi.mocked(inner[ending])
+        const refuse = nativeQueue[ending].bind(nativeQueue)
+        let entered!: () => void
+        const sending = new Promise<void>((resolve) => (entered = resolve))
+        let resume!: () => void
+        const pendingRefusal = new Promise<void>((resolve) => (resume = resolve))
+        queue.mockImplementation(refuse).mockImplementationOnce(async (message, images) => {
+          entered()
+          await pendingRefusal
+          return refuse(message, images)
+        })
+        const submit = () =>
           runtime.prompt(started.sessionId, '/registered', { streamingBehavior: ending })
-        ).rejects.toThrow('cannot be queued')
-        expect(JSON.stringify(await read('source'))).toContain('approved text')
+        const first = submit()
+        await sending
+        const second = await submit().catch((error: unknown) => error)
+        resume()
+        await expect(first).rejects.toThrow('cannot be queued')
+        expect.soft(second).toMatchObject({ message: 'Agent is already processing' })
+        expect.soft(queue).toHaveBeenCalledOnce()
+        expect.soft(JSON.stringify(await read('source').catch(String))).toContain('approved text')
+        queue.mockResolvedValue('queued')
         await runtime.prompt(started.sessionId, 'unreferenced queued input', {
           streamingBehavior: ending
         })
