@@ -134,7 +134,16 @@ describe('AgentRuntimeService', () => {
         execute: async () => ({ content: [], details: {} })
       }
     ])
-    inner.getActiveToolNames = () => ['read_work_session']
+    Object.assign(inner, {
+      model: { id: 'step-3.7-flash', provider: 'step-plan', api: 'openai-responses' }
+    })
+    inner.getActiveToolNames = () => ['write', 'edit', 'read_work_session']
+    let emitSdkEvent!: (event: object) => void
+    inner.subscribe = (listener) => {
+      emitSdkEvent = (event) =>
+        listener(event as import('@earendil-works/pi-coding-agent').AgentSessionEvent)
+      return () => undefined
+    }
     inner.steer = vi.fn(async () => 'queued' as const)
     inner.followUp = vi.fn(async () => 'queued' as const)
     const nativeQueue = Object.assign(Object.create(AgentSession.prototype), {
@@ -183,6 +192,13 @@ describe('AgentRuntimeService', () => {
     const read = (sessionId: string) =>
       tool.execute('call', { sessionId }, undefined, undefined, undefined as never)
     let afterRejected: unknown
+    let complete!: (event: unknown) => void
+    const completion = new Promise<unknown>((resolve) => {
+      complete = resolve
+    })
+    runtime.subscribe(started.sessionId, (event) => {
+      if (event.type === 'prompt_done') complete(event)
+    })
     for (const ending of ['complete', 'steer', 'followUp', 'abort'] as const) {
       let finish!: () => void
       const pending = new Promise<void>((resolve) => {
@@ -192,12 +208,38 @@ describe('AgentRuntimeService', () => {
         options?.preflightResult?.('started')
         await pending
       })
-      await runtime.prompt(started.sessionId, 'reference only', { sessionReferenceIds: ['source'] })
+      await runtime.prompt(started.sessionId, 'Create a file named new.html', {
+        sessionReferenceIds: ['source']
+      })
       expect(JSON.stringify(await read('source'))).toContain('approved text')
       await expect(read('unselected')).rejects.toThrow('unavailable')
       if (ending === 'complete') {
         vi.mocked(inner.prompt).mockRejectedValue(new Error('fixture native busy rejection'))
-        await expect(runtime.prompt(started.sessionId, 'ordinary busy')).rejects.toThrow()
+        emitSdkEvent({
+          type: 'message_end',
+          message: {
+            role: 'assistant',
+            stopReason: 'error',
+            content: [],
+            errorMessage: 'Fixture failure'
+          }
+        })
+        await expect(runtime.prompt(started.sessionId, 'ordinary busy')).rejects.toThrow(
+          'Agent is already processing'
+        )
+        expect
+          .soft(
+            await inner.agent.onPayload?.(
+              { tools: [{ type: 'function', function: { name: 'write' } }] },
+              inner.model!
+            )
+          )
+          .toMatchObject({ tool_choice: 'required' })
+        await expect(
+          runtime.prompt(started.sessionId, 'another reference', {
+            sessionReferenceIds: ['source']
+          })
+        ).rejects.toThrow('Finish the current request before referencing sessions')
         expect(runtime.listRunning()).toContain(started.sessionId)
         afterRejected = await read('source').catch((error) => ({ error: String(error) }))
       } else if (ending === 'abort') await runtime.abort(started.sessionId)
@@ -218,8 +260,16 @@ describe('AgentRuntimeService', () => {
         })
         await expect(read('source')).rejects.toThrow('unavailable')
       }
+      if (ending === 'complete') emitSdkEvent({ type: 'agent_settled', aborted: false })
       finish()
       await pending
+      if (ending === 'complete') {
+        expect.soft(await completion).toEqual({
+          type: 'prompt_done',
+          success: false,
+          errorMessage: 'Fixture failure'
+        })
+      }
       await expect(read('source')).rejects.toThrow('unavailable')
     }
     await runtime.shutdownAll()

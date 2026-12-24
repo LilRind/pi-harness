@@ -368,18 +368,18 @@ export class AgentSessionWrapper {
             this.resetIdleTimer()
           }
           this.pendingPromptCount += 1
-          this.promptErrorMessage = null
-          this.prepareFileToolEnforcement(
-            typeof command.toolEnforcementText === 'string'
-              ? command.toolEnforcementText
-              : String(command.message ?? '')
-          )
           const streamingBehavior = command.streamingBehavior as 'steer' | 'followUp' | undefined
           let prompt: Promise<void>
           try {
             grant = await this.references?.prepare(referenceIds, wasBusy, streamingBehavior)
             this.assertPromptActive(revision)
             grant?.activate()
+            this.promptErrorMessage = null
+            this.prepareFileToolEnforcement(
+              typeof command.toolEnforcementText === 'string'
+                ? command.toolEnforcementText
+                : String(command.message ?? '')
+            )
             prompt = this.inner.prompt(String(command.message ?? ''), {
               ...(images?.length ? { images } : {}),
               ...(streamingBehavior ? { streamingBehavior } : {}),
