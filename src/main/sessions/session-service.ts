@@ -29,6 +29,7 @@ import { isPathWithin } from '@shared/workspace/path-security'
 
 type ReferenceLocation = { file: string; cwd: string; project: string; fileId: string }
 export type SessionReferenceIdentity = { target: ReferenceLocation; source: ReferenceLocation }
+const unavailableReference = () => new AgentError('Selected work session is unavailable')
 
 function sameReferenceLocation(a: ReferenceLocation, b: ReferenceLocation): boolean {
   return (
@@ -187,7 +188,7 @@ export class SessionService {
     sourceId: string,
     authorized?: SessionReferenceIdentity
   ): Promise<SessionReferenceIdentity> {
-    const error = new AgentError('Selected work session is unavailable')
+    const error = unavailableReference()
     if (this.closed || targetId === sourceId) throw error
     try {
       const root = path.resolve(this.sessionsRoot())
@@ -204,11 +205,8 @@ export class SessionService {
         if (!fileStats.isFile()) throw error
         const header = await readSessionHeader(canonical)
         if (!header || header.id !== id || !path.isAbsolute(header.cwd)) throw error
-        if (
-          !samePath(header.cwd, await realpath(header.cwd)) ||
-          !(await stat(header.cwd)).isDirectory()
-        )
-          throw error
+        if (!samePath(header.cwd, await realpath(header.cwd))) throw error
+        if (!(await stat(header.cwd)).isDirectory()) throw error
         const project = (await this.worktrees.resolveProject(header.cwd, true)).projectRoot
         if (!project || !path.isAbsolute(project) || !samePath(project, await realpath(project)))
           throw error
@@ -248,24 +246,18 @@ export class SessionService {
     let parsed: ReturnType<typeof sdk.parseSessionEntries>
     try {
       const fileStats = await handle.stat({ bigint: true })
-      if (`${fileStats.dev}:${fileStats.ino}` !== source.fileId)
-        throw new AgentError('Selected work session is unavailable')
+      if (`${fileStats.dev}:${fileStats.ino}` !== source.fileId) throw unavailableReference()
       parsed = sdk.parseSessionEntries(await handle.readFile('utf8'))
     } finally {
       await handle.close()
     }
     const header = parsed[0]
     if (header?.type !== 'session' || header.id !== sourceId || !samePath(header.cwd, source.cwd))
-      throw new AgentError('Selected work session is unavailable')
+      throw unavailableReference()
     sdk.migrateSessionEntries(parsed)
     const entries = parsed.filter((entry) => entry.type !== 'session')
-    const byId = new Map(entries.map((entry) => [entry.id, entry]))
-    if (leaf && !byId.has(leaf)) throw new AgentError('Selected work session is unavailable')
-    const branch = sdk.buildContextEntries(
-      entries,
-      leaf === undefined ? entries.at(-1)?.id : leaf,
-      byId
-    )
+    if (leaf && !entries.some((entry) => entry.id === leaf)) throw unavailableReference()
+    const branch = sdk.buildContextEntries(entries, leaf === undefined ? entries.at(-1)?.id : leaf)
     const messages: { role: 'user' | 'assistant'; text: string }[] = []
     let remaining = 12_000
     let truncated = false

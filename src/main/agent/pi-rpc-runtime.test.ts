@@ -20,6 +20,7 @@ import type { HarnessEvent } from '@shared/types/harness'
 import type { ChatGptAccount } from '@shared/providers/account-management'
 import type { ChatGptAccounts } from '../services/chatgpt-accounts'
 import { openaiProvider } from '@earendil-works/pi-ai/providers/openai'
+import { AgentSession } from '@earendil-works/pi-coding-agent'
 import { managedProviderApiKey, secretStore } from '../security/secret-store'
 import { loadManagedProviderKeys } from '../pi/managed-provider-keys'
 import type { ProviderAdvancedSettings } from '@shared/providers/advanced-settings'
@@ -1379,11 +1380,16 @@ describe('PiRpcRuntime no-progress watchdog', () => {
     extension = null
     vi.spyOn(PiRpcClient.prototype, 'start').mockImplementation(() => {})
     vi.spyOn(PiRpcClient.prototype, 'stop').mockImplementation(async () => {})
+    const nativeQueue = Object.assign(Object.create(AgentSession.prototype), {
+      _extensionRunner: { getCommand: (name: string) => name === 'registered' }
+    }) as AgentSession
     vi.spyOn(PiRpcClient.prototype, 'request').mockImplementation(async (command) => {
       if (command.type === 'get_state')
         return { sessionId: SESSION_ID, sessionFile: path.join(config, 'session.jsonl') }
       if (command.type === 'prompt' && command.message === 'ordinary busy')
         throw new Error('fixture native busy rejection')
+      if (command.message === '/registered')
+        return nativeQueue[command.type === 'steer' ? 'steer' : 'followUp']('/registered')
       if (command.type === 'prompt') return { disposition: 'started' }
       return null
     })
@@ -1478,6 +1484,9 @@ describe('PiRpcRuntime no-progress watchdog', () => {
         expect(runtime.listRunning()).toEqual([SESSION_ID])
         afterRejected = await read('source')
       } else if (event === 'steer' || event === 'followUp') {
+        await expect(runtime[event](SESSION_ID, 'invalid image', [{}])).rejects.toThrow('image')
+        await expect(runtime[event](SESSION_ID, '/registered')).rejects.toThrow('cannot be queued')
+        expect(JSON.stringify(await read('source'))).toContain('approved text')
         await runtime.prompt(SESSION_ID, 'unreferenced queued input', { streamingBehavior: event })
         expect(await read('source')).toMatchObject({ error: expect.any(String) })
       }

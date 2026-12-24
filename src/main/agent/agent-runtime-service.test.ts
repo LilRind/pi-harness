@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentSessionLike, PiSessionManagerLike } from './pi-sdk'
-import type { ToolDefinition } from '@earendil-works/pi-coding-agent'
+import { AgentSession, type ToolDefinition } from '@earendil-works/pi-coding-agent'
 
 const loadPiCodingAgent = vi.hoisted(() => vi.fn())
 
@@ -137,6 +137,9 @@ describe('AgentRuntimeService', () => {
     inner.getActiveToolNames = () => ['read_work_session']
     inner.steer = vi.fn(async () => 'queued' as const)
     inner.followUp = vi.fn(async () => 'queued' as const)
+    const nativeQueue = Object.assign(Object.create(AgentSession.prototype), {
+      _extensionRunner: { getCommand: (name: string) => name === 'registered' }
+    }) as AgentSession
     const create = vi.fn(async (_options: { customTools: ToolDefinition[] }) => ({
       session: inner
     }))
@@ -199,6 +202,17 @@ describe('AgentRuntimeService', () => {
         afterRejected = await read('source').catch((error) => ({ error: String(error) }))
       } else if (ending === 'abort') await runtime.abort(started.sessionId)
       else {
+        await expect(
+          runtime.prompt(started.sessionId, 'invalid image', {
+            streamingBehavior: ending,
+            images: [{}]
+          })
+        ).rejects.toThrow('image')
+        vi.mocked(inner[ending]).mockImplementationOnce(nativeQueue[ending].bind(nativeQueue))
+        await expect(
+          runtime.prompt(started.sessionId, '/registered', { streamingBehavior: ending })
+        ).rejects.toThrow('cannot be queued')
+        expect(JSON.stringify(await read('source'))).toContain('approved text')
         await runtime.prompt(started.sessionId, 'unreferenced queued input', {
           streamingBehavior: ending
         })

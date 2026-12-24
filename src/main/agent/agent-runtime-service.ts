@@ -522,25 +522,17 @@ export class AgentSessionWrapper {
         return this.appendExternalImageResult(command)
       case 'steer':
         {
-          this.references?.clear()
           const imageError = validateAgentImages(command.images)
           if (imageError) throw new AgentError(imageError)
         }
-        await this.inner.steer(
-          String(command.message ?? ''),
-          await this.prepareImages(command.images)
-        )
+        await this.queueInput(command, 'steer')
         return null
       case 'follow_up':
         {
-          this.references?.clear()
           const imageError = validateAgentImages(command.images)
           if (imageError) throw new AgentError(imageError)
         }
-        await this.inner.followUp(
-          String(command.message ?? ''),
-          await this.prepareImages(command.images)
-        )
+        await this.queueInput(command, 'followUp')
         return null
       case 'get_session_stats':
         return {
@@ -689,6 +681,13 @@ export class AgentSessionWrapper {
         { recoverable: true }
       )
     }
+  }
+
+  private async queueInput(command: Record<string, unknown>, method: 'steer' | 'followUp') {
+    const message = String(command.message ?? '')
+    const images = await this.prepareImages(command.images)
+    const submit = () => this.inner[method](message, images)
+    return this.references?.queue(message, submit) ?? submit()
   }
 
   private async prepareImages(value: unknown): Promise<AgentImageAttachment[] | undefined> {

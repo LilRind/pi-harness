@@ -61,32 +61,52 @@ it('reads only selected current-branch messages and revokes access even while a 
     )
     sessions.cachePath(id, file)
   }
-  const request = (id: string, project: string) =>
+  const request = (id: string, project: string, leaf?: () => Promise<undefined>) =>
     new SessionReferenceAccess(
       sessions,
       () => id,
       project,
-      () => true
+      () => true,
+      leaf
     )
   const scope = request('target', cwd)
   const read = (sessionId: string, access = scope) =>
     access.tool().execute('fixture', { sessionId }, undefined, undefined, undefined as never)
+  const admit = async (access = scope) => {
+    const grant = await access.prepare(['source'], false)
+    grant?.activate()
+    return grant
+  }
   await expect(read('source')).rejects.toThrow('unavailable')
   for (const id of ['target', 'other', 'missing'])
     await expect(scope.prepare([id], false)).rejects.toThrow('unavailable')
-  const grant = await scope.prepare(['source'], false)
-  grant?.activate()
+  await admit()
   const result = JSON.stringify(await read('source'))
   for (const text of ['answer', 'question', '\\"truncated\\":true']) expect(result).toContain(text)
   for (const text of ['off branch', 'hidden', 'binary', 'raw tool', root])
     expect(result).not.toContain(text)
   expect(result.length).toBeLessThan(13_000)
   await expect(read('source', request('other', other))).rejects.toThrow('unavailable')
+  for (const error of [
+    new Error('Pi RPC request timed out'),
+    new Error(
+      'Extension command "/registered" cannot be queued. Use prompt() or execute the command when not streaming.'
+    )
+  ]) {
+    await expect(
+      scope.queue('/registered', async () => {
+        await expect(read('source')).rejects.toThrow('unavailable')
+        if (error.message.includes('cannot be queued')) scope.clear()
+        throw error
+      })
+    ).rejects.toThrow(error.message)
+    await expect(read('source')).rejects.toThrow('unavailable')
+    await admit()
+  }
   const reading = read('source')
   scope.clear()
   await expect(reading).rejects.toThrow('unavailable')
-  const next = await scope.prepare(['source'], false)
-  next?.activate()
+  const next = await admit()
   const source = path.join(root, 'sessions/source.jsonl')
   const duplicate = path.join(root, 'sessions/duplicate.jsonl')
   const unselected = (await fs.readFile(source, 'utf8')).replace('question', 'unselected')
@@ -97,23 +117,15 @@ it('reads only selected current-branch messages and revokes access even while a 
   next?.release()
   await expect(scope.prepare(['source'], false)).rejects.toThrow('unavailable')
   await fs.unlink(duplicate)
-  const lateDuplicate = new SessionReferenceAccess(
-    sessions,
-    () => 'target',
-    cwd,
-    () => true,
-    async () => {
-      await fs.copyFile(source, duplicate)
-      return undefined
-    }
-  )
-  const lateGrant = await lateDuplicate.prepare(['source'], false)
-  lateGrant?.activate()
+  const lateDuplicate = request('target', cwd, async () => {
+    await fs.copyFile(source, duplicate)
+    return undefined
+  })
+  const lateGrant = await admit(lateDuplicate)
   await expect(read('source', lateDuplicate)).rejects.toThrow('unavailable')
   lateGrant?.release()
   await fs.unlink(duplicate)
-  const selected = await scope.prepare(['source'], false)
-  selected?.activate()
+  const selected = await admit()
   const backup = source + '.bak'
   await fs.rename(source, backup)
   await fs.copyFile(backup, source)

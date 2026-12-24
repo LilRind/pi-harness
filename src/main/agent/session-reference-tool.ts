@@ -5,13 +5,10 @@ import { AgentError } from '../services/errors'
 
 export const SESSION_REFERENCE_TOOL = 'read_work_session'
 const unavailable = () => new AgentError('Selected work session is unavailable')
+type Grant = { sources: Map<string, SessionReferenceIdentity>; target: string; active: boolean }
 
 export class SessionReferenceAccess {
-  private grant?: {
-    sources: Map<string, SessionReferenceIdentity>
-    target: string
-    active: boolean
-  }
+  private grant?: Grant
 
   constructor(
     private sessions: SessionService,
@@ -23,6 +20,30 @@ export class SessionReferenceAccess {
 
   clear(): void {
     this.grant = undefined
+  }
+
+  async queue<T>(message: string, send: () => Promise<T>): Promise<T> {
+    const grant = this.grant
+    if (!grant?.active) {
+      this.clear()
+      return send()
+    }
+    grant.active = false
+    try {
+      return await send()
+    } catch (error) {
+      // Pi rejects registered commands before any queue admission or input hooks.
+      const refusal = `Extension command "${message.split(' ', 1)[0]}" cannot be queued. Use prompt() or execute the command when not streaming.`
+      grant.active =
+        this.grant === grant &&
+        this.targetId() === grant.target &&
+        message.startsWith('/') &&
+        error instanceof Error &&
+        error.message === refusal
+      throw error
+    } finally {
+      if (this.grant === grant && !grant.active) this.clear()
+    }
   }
 
   async prepare(
@@ -78,14 +99,14 @@ export class SessionReferenceAccess {
         if (!grant?.active || typeof source !== 'string') throw unavailable()
         const authorized = grant.sources.get(source)
         if (!authorized) throw unavailable()
-        const target = grant.target
-        const current = () => this.grant === grant && this.targetId() === target
+        const current = () =>
+          this.grant === grant && grant.active && this.targetId() === grant.target
         const valid = async () => current() && (await this.enabled()) && current()
         try {
           signal?.throwIfAborted()
           if (!(await valid())) throw unavailable()
           const result = await this.sessions.readReference(
-            target,
+            grant.target,
             this.cwd,
             source,
             authorized,

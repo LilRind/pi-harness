@@ -608,12 +608,12 @@ export class PiRpcRuntime implements HarnessAdapter {
     this.broadcastRunning()
     let grant: Awaited<ReturnType<SessionReferenceAccess['prepare']>> = undefined
     try {
+      await this.ensureSmartCompaction(live)
       grant = await live.references.prepare(
         options.sessionReferenceIds,
         wasBusy,
         options.streamingBehavior
       )
-      await this.ensureSmartCompaction(live)
       grant?.activate()
       const result = await live.client.request({
         type: 'prompt',
@@ -1036,15 +1036,15 @@ export class PiRpcRuntime implements HarnessAdapter {
         return this.abort(id)
       case 'steer':
       case 'follow_up': {
-        live.references.clear()
         if (live.slashCommand) throw new AgentError('Wait for the command to finish')
         const error = validateAgentImages(command.images)
         if (error) throw new AgentError(error)
-        return live.client.request({
+        const request = {
           type: command.type,
           message: String(command.message ?? ''),
           images: command.images
-        })
+        }
+        return live.references.queue(request.message, () => live.client.request(request))
       }
       case 'set_model': {
         if (command.provider === FREE_PROVIDER_KEY) {
