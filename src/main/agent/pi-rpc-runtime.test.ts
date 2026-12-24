@@ -1497,6 +1497,56 @@ describe('PiRpcRuntime no-progress watchdog', () => {
     expect(JSON.stringify(afterRejected)).toContain('approved text')
   })
 
+  it('keeps an RPC session idle when an overlapping reference prompt is refused after settlement', async () => {
+    await startBusySession()
+    piEmits({ type: 'agent_settled' })
+    extension!.referenceEnabled = true
+    await runtime.prompt(SESSION_ID, 'request A', { sessionReferenceIds: ['source'] })
+    expect(runtime.listRunning()).toEqual([SESSION_ID])
+
+    const request = vi.mocked(PiRpcClient.prototype.request)
+    const original = request.getMockImplementation()!
+    let enter!: () => void
+    let release!: () => void
+    const entered = new Promise<void>((resolve) => {
+      enter = resolve
+    })
+    const delayed = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let pause = true
+    request.mockImplementation(async (...args) => {
+      if (args[0].type === 'get_state' && pause) {
+        pause = false
+        enter()
+        await delayed
+      }
+      return original(...args)
+    })
+    const outcome = runtime
+      .prompt(SESSION_ID, 'overlapping request B', { sessionReferenceIds: ['source'] })
+      .then(
+        () => 'started',
+        (error: Error) => error.message
+      )
+    await Promise.race([entered, outcome])
+    piEmits({ type: 'agent_settled' })
+    expect(runtime.listRunning()).toEqual([])
+    release()
+    const refused = await outcome
+    const runningAfterRefusal = runtime.listRunning()
+    const next = await runtime
+      .prompt(SESSION_ID, 'fresh request C', { sessionReferenceIds: ['source'] })
+      .then(
+        () => 'started',
+        (error: Error) => error.message
+      )
+    expect({ refused, runningAfterRefusal, next }).toEqual({
+      refused: 'Finish the current request before referencing sessions',
+      runningAfterRefusal: [],
+      next: 'started'
+    })
+  })
   it('converges a busy session that stops making progress', async () => {
     await startBusySession()
     vi.advanceTimersByTime(DEFAULT_NO_PROGRESS_TIMEOUT_MS)

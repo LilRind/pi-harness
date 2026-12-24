@@ -596,7 +596,7 @@ export class PiRpcRuntime implements HarnessAdapter {
     const live = await this.require(id)
     if (live.slashCommand) throw new AgentError('Wait for the command to finish')
     const wasBusy = live.busy
-    if (options.sessionReferenceIds?.length && options.streamingBehavior)
+    if (options.sessionReferenceIds?.length && (wasBusy || options.streamingBehavior))
       throw new AgentError('Finish the current request before referencing sessions')
     this.armIdle(live)
     live.busy = true
